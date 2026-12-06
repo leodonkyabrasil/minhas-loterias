@@ -47,12 +47,17 @@ def _salvar():
 # resultado nao oficial quando DUAS fontes diferentes trazem exatamente as mesmas dezenas.
 NOMES_URL = {"megasena": "mega-sena", "lotofacil": "lotofacil", "quina": "quina", "lotomania": "lotomania",
              "timemania": "timemania", "diadesorte": "dia-de-sorte"}
+# padroes de endereco observados nas publicacoes de 06/12/2026 (Lotofacil 3847 e Mega-Sena 3095)
 FONTES_WEB = [
     ("Valor Final", "https://valorfinal.com.br/loterias/{n}/concurso/{c}"),
-    ("Tribuna de Jundiaí", "https://tribunadejundiai.com.br/loterias/resultado-{n}-concurso-{c}/"),
-    ("A Crítica", "https://acritica.net/economia/resultado-{n}-concurso-{c}/"),
-    ("Tribuna PR", "https://www.tribunapr.com.br/noticias/curitiba-regiao/resultado-da-{n}-concurso-{c}/"),
+    ("Olhar Digital", "https://olhardigital.com.br/{aaaa}/{mm}/{dd}/internet-e-redes-sociais/resultado-da-{n}-de-hoje-veja-numeros-e-ganhadores-do-concurso-{c}-{dia}-{dd}-{mm}/"),
+    ("Mix Vale", "https://www.mixvale.com.br/{aaaa}/{mm}/{dd}/resultado-{n}-{c}-{dd}-{mm}-{aaaa}/"),
+    ("Jovem Pan", "https://jovempan.com.br/economia/resultado-da-{n}-{c}/"),
+    ("Lance", "https://www.lance.com.br/sites-de-apostas/resultado-da-{n}-concurso-{c}-{dd}-de-{mes}.html"),
 ]
+DIAS_SEM = ["segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo"]
+MESES = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
+         "novembro", "dezembro"]
 WEB_SEG = 45               # intervalo entre consultas as fontes nao oficiais
 FONTES = {}                # slug -> {nome: {"estado", "dezenas", "em"}}
 PROV = {}                  # slug -> {"concurso", "dezenas", "fontes", "em"}  (resultado nao oficial confirmado)
@@ -93,13 +98,16 @@ def extrair(texto, conc, cfg, passados):
     return None, "sem números ainda"
 
 
-def consultar_web(slug, conc, passados):
+def consultar_web(slug, conc, passados, data):
     cfg = M.JOGOS[slug]
     est = FONTES.setdefault(slug, {})
+    d = datetime.strptime(data, "%d/%m/%Y")
+    campos = dict(n=NOMES_URL[slug], c=conc, aaaa=f"{d.year}", mm=f"{d.month:02d}", dd=f"{d.day:02d}",
+                  dia=DIAS_SEM[d.weekday()], mes=MESES[d.month - 1])
 
     def uma(item):
         nome, modelo = item
-        url = modelo.format(n=NOMES_URL[slug], c=conc)
+        url = modelo.format(**campos)
         try:
             dz, estado = extrair(_texto(url), conc, cfg, passados)
         except Exception as e:
@@ -156,20 +164,22 @@ def vigiar(get_db, lock_db, disparar, ocupado):
                         continue
                     if t0 - 60 <= agora <= t0 + JANELA_H * 3600:
                         passados = {frozenset(int(x) for x in r["dezenas"]) for _, r in M.ordenados(L)[-40:]} if slug in M.JOGOS else set()
-                        alvos.append((slug, int(p["concurso"]), passados))
-            for slug, conc, passados in alvos:
+                        alvos.append((slug, int(p["concurso"]), passados, p["data"]))
+            for slug, conc, passados, data in alvos:
                 v = VIGIA.setdefault(slug, {"consultas": 0})
                 if v.get("concurso") != conc:
                     v.update(consultas=0, concurso=conc, erro=None, achou_em=None, ultima_web=0)
                     FONTES.pop(slug, None); PROV.pop(slug, None)
                 if slug in M.JOGOS and agora - v.get("ultima_web", 0) >= WEB_SEG:
                     v["ultima_web"] = agora
-                    threading.Thread(target=consultar_web, args=(slug, conc, passados), daemon=True).start()
+                    threading.Thread(target=consultar_web, args=(slug, conc, passados, data), daemon=True).start()
                 if agora - v.get("ultima", 0) < CONSULTA_SEG:
                     continue
                 v["ultima"] = agora
                 v["consultas"] += 1
-                r = M.baixar(slug)
+                r = M.baixar(slug, conc)            # pelo numero: nao depende do cache do "ultimo"
+                if not (r and int(r.get("concurso") or 0) == conc and r.get("dezenas")):
+                    r = M.baixar(slug)
                 est = FONTES.setdefault(slug, {})
                 if not r:
                     v["erro"] = M.ultimo_erro.get(slug) or "sem resposta"
