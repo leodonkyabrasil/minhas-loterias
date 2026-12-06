@@ -77,8 +77,9 @@ def _selar(rel, depois=False):
 
 def _cadeia():
     """Relatorios e correcoes formam uma unica cadeia, na ordem em que foram selados."""
-    itens = [r for r in DADOS["relatorios"].values() if r.get("hash")] + [c for c in DADOS["correcoes"] if c.get("hash")]
-    return sorted(itens, key=lambda r: r["sequencia"])
+    itens = [r for r in DADOS["relatorios"].values() if isinstance(r, dict) and r.get("hash")] + \
+            [c for c in DADOS["correcoes"] if isinstance(c, dict) and c.get("hash")]
+    return sorted(itens, key=lambda r: r["sequencia"] if isinstance(r.get("sequencia"), int) else -1)
 
 
 def verificar():
@@ -90,6 +91,8 @@ def verificar():
     probs, ant = [], ""
     for i, r in enumerate(itens, start=1):
         nome = r.get("id") or f"correção de {r.get('relatorio')}"
+        if not isinstance(r.get("sequencia"), int) or not isinstance(r.get("hash"), str):
+            probs.append(f"{nome}: campos do selo inválidos"); break
         if r["sequencia"] != i:
             probs.append(f"falta o elo nº {i} da cadeia (registro excluído)"); break
         if _hash(r) != r["hash"]:
@@ -120,6 +123,7 @@ if not ERRO_CARGA:
 
 
 BACKUPS = os.path.join(os.path.dirname(ARQ), "posanalise_backup")
+ESTADO_BACKUP = {"ok": None, "erro": None, "em": None}
 
 
 def _salvar():
@@ -132,8 +136,9 @@ def _salvar():
         M.gravar_seguro(os.path.join(BACKUPS, f"posanalise-{DADOS.get('sequencia', 0):06d}.json"), json.dumps(DADOS, ensure_ascii=False))
         for velho in sorted(os.listdir(BACKUPS))[:-20]:
             os.remove(os.path.join(BACKUPS, velho))
-    except OSError:
-        pass
+        ESTADO_BACKUP.update(ok=True, erro=None, em=M.agora())
+    except OSError as e:
+        ESTADO_BACKUP.update(ok=False, erro=str(e)[:160], em=M.agora())
 
 
 def _dt(txt):
@@ -286,12 +291,15 @@ def registrar(db, versao_app):
                 for nome, e in (prov.get("fontes") or {}).items():
                     if nome == "Caixa (oficial)":
                         continue
-                    leu = [int(x) for x in e["dezenas"]] if e.get("dezenas") else None
-                    if not leu:
+                    leu = _nums(e.get("dezenas")) if e.get("dezenas") else None
+                    if e.get("dezenas") and leu is None:
+                        tipo = "conteudo_diferente"   # leitura malformada da fonte
+                        leu = [str(x) for x in e["dezenas"]]
+                    elif not leu:
                         tipo = "sem_publicacao"
                     elif sorted(leu) != oficial:
                         tipo = "conteudo_diferente"
-                    elif e.get("ordem") and ordem_of and [int(x) for x in e["ordem"]] != ordem_of:
+                    elif e.get("ordem") and ordem_of and _nums(e["ordem"]) != ordem_of:
                         tipo = "ordem_diferente"
                     else:
                         tipo = "igual"
@@ -406,7 +414,7 @@ def analisar(db):
                                                                  "registros_na_cadeia": DADOS.get("sequencia") or 0,
                                                                  "ultimo_hash": DADOS.get("ultimo_hash") or "",
                                                                  "somente_leitura": bool(ERRO_CARGA or BLOQUEIO),
-                                                                 "backups": BACKUPS},
+                                                                 "backups": BACKUPS, "backup": ESTADO_BACKUP},
                 "pendentes": DADOS.get("pendentes") or {},
                 "relatorios": resumo_rel, "correcoes": DADOS["correcoes"][-30:], "versoes": DADOS["versoes"][-20:],
                 "excluida": "Federal fica fora destas estatísticas: o bilhete não tem dezenas; a conferência dela está na aba Federal."}

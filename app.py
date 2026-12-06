@@ -22,7 +22,7 @@ import aovivo as V  # noqa: E402
 import posanalise as P  # noqa: E402
 from urllib.parse import urlparse, parse_qs  # noqa: E402
 
-VERSAO = "2026-12-06.8"   # muda a cada entrega; a tela compara com a dela
+VERSAO = "2026-12-06.9"   # muda a cada entrega; a tela compara com a dela
 PORTA = 8765
 INTERVALO_MIN = 30          # atualizacao normal, enquanto o app estiver aberto
 APOS_SORTEIO_MIN = 10       # primeira busca: 10 min depois do horario do sorteio
