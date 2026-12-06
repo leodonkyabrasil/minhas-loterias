@@ -61,7 +61,7 @@
 
   function preparar() {
     for (const c of V.d.cards) {
-      if (c.status !== 'publicado') continue;
+      if (!c.resultado) continue;
       const k = chave(c), seq = sequencia(c);
       if (V.rev[k] === undefined) {
         const visto = c.resultado.detectado_em ? new Date(c.resultado.detectado_em).getTime() : 0;
@@ -75,7 +75,7 @@
     V.anim = setInterval(() => {
       let falta = false;
       for (const c of (V.d ? V.d.cards : [])) {
-        if (c.status !== 'publicado') continue;
+        if (!c.resultado) continue;
         const k = chave(c), n = sequencia(c).length;
         if (V.rev[k] < n) { V.rev[k]++; falta = falta || V.rev[k] < n; }
       }
@@ -100,7 +100,7 @@
     return { hits, n: hits.length };
   }
 
-  function bilhetes(c, mostradas, oficialCompleto, manual) {
+  function bilhetes(c, mostradas, oficialCompleto, manual, prov) {
     if (!c.jogos.length) return `<div class="vv-aviso">Nenhum bilhete cadastrado para o concurso ${c.concurso}. Cadastre na aba "Cadastrar jogo".</div>`;
     return `<div class="mut" style="margin-top:6px;font-weight:600">Seus bilhetes (${c.jogos.length})</div>` + c.jogos.map((j, ji) => {
       const { hits, n } = conferir(c, j, mostradas);
@@ -113,7 +113,7 @@
         if (v.extra_ok) res += `<div class="vv-res win">Acertou o ${c.extra_tipo === 'mes' ? 'Mês da Sorte' : 'Time do Coração'}</div>`;
       } else if (mostradas.length) {
         const falta = c.premio_min ? Math.max(0, c.premio_min - n) : null;
-        res = `<div class="vv-res${falta === 0 ? ' win' : ''}"><span class="ac">${n}</span> acerto${n === 1 ? '' : 's'} até agora${falta === 0 ? ' · já premia!' : falta !== null ? ` · faltam ${falta} para premiar` : ''}${manual ? ' <small class="mut">(pelas suas marcações, não oficial)</small>' : ''}</div>`;
+        res = `<div class="vv-res${falta === 0 ? ' win' : ''}"><span class="ac">${n}</span> acerto${n === 1 ? '' : 's'}${prov && mostradas.length >= c.K ? '' : ' até agora'}${falta === 0 ? ' · já premia!' : falta !== null ? ` · faltam ${falta} para premiar` : ''}${manual ? ' <small class="mut">(pelas suas marcações, não oficial)</small>' : prov ? ' <small class="mut">(resultado não oficial)</small>' : ''}</div>`;
       }
       const balls = `<div class="balls" style="--c:${c.cor}">${j.dezenas.map(x => `<span class="ball sm${hits.includes(x) ? ' hit' : ''}">${p2(x)}</span>`).join('')}</div>`;
       return `<div class="vv-bil"><b>${esc(j.nome || 'Bilhete ' + (ji + 1))}</b> ${j.extra ? `<span class="tag">${esc(j.extra)}</span>` : ''}${balls}${res}</div>`;
@@ -131,6 +131,8 @@
       st = `<span class="vv-pill on">AO VIVO</span><span>Consultando a Caixa a cada ${V.d.consulta_seg} s${vg && vg.ultima ? ` · última consulta ${hm(vg.ultima)} (${vg.consultas}ª)` : ''}</span>`;
       if (vg && vg.erro) st += `<span style="color:var(--warn)" title="${esc(vg.erro)}">a última consulta não teve resposta; tentando de novo</span>`;
       else if (vg && vg.concurso_api && vg.concurso_api < c.concurso) st += `<span>a Caixa ainda mostra o concurso ${vg.concurso_api}; o ${c.concurso} aparece assim que for publicado</span>`;
+    } else if (c.status === 'provisorio') {
+      st = `<span class="vv-pill on">NÃO OFICIAL</span><span>confirmado por ${c.resultado.fontes.length} fontes (${esc(c.resultado.fontes.join(' e '))}) · a Caixa ainda não publicou; o app continua consultando e troca pelo oficial</span>`;
     } else {
       st = `<span class="vv-pill ok">Resultado oficial</span><span>Caixa · visto pelo app às ${hm(c.resultado.detectado_em)}</span>`;
     }
@@ -138,7 +140,12 @@
     // bolas na tela
     const manual = c.manual ? c.manual.bolas : [];
     let mostradas = [], oficialCompleto = false, ehManual = false;
-    if (c.status === 'publicado') {
+    if (c.fontes && c.fontes.length) {
+      const cor = e => e === 'achou' ? 'var(--ok)' : 'var(--mut)';
+      st += `<div style="flex-basis:100%;font-size:12.5px">Fontes: ${c.fontes.map(f => `<span style="color:${cor(f.estado)}">${esc(f.nome)}: ${esc(f.estado)}</span>`).join(' · ')}</div>`;
+    }
+    const prov = c.status === 'provisorio';
+    if (c.status === 'publicado' || prov) {
       const seq = sequencia(c), n = V.rev[k] ?? seq.length;
       mostradas = seq.slice(0, n); oficialCompleto = n >= seq.length;
       if (c.slug === 'federal') {
@@ -147,7 +154,7 @@
         corpo += `<div class="vv-bolas" style="--c:${c.cor}">${seq.map((b, i) => i < n ? `<span class="ball hit${i === n - 1 && !oficialCompleto ? ' nova' : ''}">${p2(b)}</span>` : `<span class="ball vazia">··</span>`).join('')}</div>`;
         corpo += `<div class="vv-aviso">${c.resultado.ordem ? 'Na ordem em que as bolas saíram do globo.' : 'A fonte não informou a ordem do sorteio; dezenas em ordem crescente.'}</div>`;
       }
-      if (oficialCompleto) {
+      if (oficialCompleto && !prov) {
         const r = c.resultado;
         if (r.extra) corpo += `<div style="margin-top:8px"><span class="tag" style="font-size:15px">${c.extra_tipo === 'mes' ? 'Mês da Sorte' : 'Time do Coração'}: ${esc(r.extra)}</span></div>`;
         const f = (r.rateio || [])[0];
@@ -173,7 +180,8 @@
     } else {
       corpo += `<div class="vv-aviso">A Federal aparece aqui assim que a Caixa publicar os 5 prêmios. Seus bilhetes são conferidos automaticamente.</div>`;
     }
-    if (c.slug !== 'federal') corpo += bilhetes(c, mostradas, oficialCompleto, ehManual);
+    if (prov && oficialCompleto) corpo += `<div class="vv-acoes"><button type="button" data-vv-rever="${k}">Rever bola por bola</button></div>`;
+    if (c.slug !== 'federal') corpo += bilhetes(c, mostradas, oficialCompleto && !prov, ehManual, prov);
     else if (c.jogos.length) {
       corpo += `<div class="mut" style="margin-top:6px;font-weight:600">Seus bilhetes (${c.jogos.length})</div>` + c.jogos.map(j => {
         const v = j.conferencia, igual = mostradas.includes(j.bilhete);
