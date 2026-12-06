@@ -22,6 +22,7 @@ _lock = threading.RLock()
 
 
 ERRO_CARGA = None                 # se o arquivo existe mas nao pode ser lido: modo somente leitura
+BLOQUEIO = None                   # se a cadeia de selos esta comprometida: modo somente leitura
 
 
 def _carregar():
@@ -33,6 +34,11 @@ def _carregar():
                 d = json.load(f)
             if not isinstance(d, dict):
                 raise ValueError("conteúdo não é um objeto JSON")
+            for campo, tipo in (("relatorios", dict), ("correcoes", list), ("versoes", list)):
+                if campo in d and not isinstance(d[campo], tipo):
+                    raise ValueError(f"estrutura inválida: '{campo}' deveria ser {tipo.__name__}")
+            if not all(isinstance(r, dict) and isinstance(r.get("oficial"), dict) for r in d.get("relatorios", {}).values()):
+                raise ValueError("estrutura inválida: relatório sem o bloco 'oficial'")
         except Exception as e:
             # NAO comeca do zero: guarda uma copia do arquivo como estava e bloqueia gravacoes
             copia = ARQ.replace(".json", f".ilegivel-{datetime.now():%Y%m%d-%H%M%S}.json")
@@ -98,6 +104,8 @@ def verificar():
         probs.append("o último registro não corresponde ao último selo gravado")
     if any(not r.get("hash") for r in DADOS["relatorios"].values()):
         probs.append("há relatório sem selo")
+    if any(not c.get("hash") for c in DADOS["correcoes"]):
+        probs.append("há correção sem selo (gravada antes da versão 2026-12-06.7)")
     return not probs, probs
 
 
@@ -106,12 +114,26 @@ if not ERRO_CARGA:
     for _r in sorted(DADOS["relatorios"].values(), key=lambda r: r.get("gerado_em") or ""):
         if not _r.get("hash"):
             _selar(_r, depois=True)
+    for _c in DADOS["correcoes"]:
+        if not _c.get("hash"):
+            _selar(_c, depois=True)
+
+
+BACKUPS = os.path.join(os.path.dirname(ARQ), "posanalise_backup")
 
 
 def _salvar():
-    if ERRO_CARGA:
-        return   # somente leitura: nunca grava por cima de um arquivo que nao conseguiu ler
+    if ERRO_CARGA or BLOQUEIO:
+        return   # somente leitura: arquivo ilegivel ou cadeia comprometida
     M.gravar_seguro(ARQ, json.dumps(DADOS, ensure_ascii=False))
+    # copia de seguranca de cada versao integra (as 20 ultimas), para recuperar se algo for adulterado
+    try:
+        os.makedirs(BACKUPS, exist_ok=True)
+        M.gravar_seguro(os.path.join(BACKUPS, f"posanalise-{DADOS.get('sequencia', 0):06d}.json"), json.dumps(DADOS, ensure_ascii=False))
+        for velho in sorted(os.listdir(BACKUPS))[:-20]:
+            os.remove(os.path.join(BACKUPS, velho))
+    except OSError:
+        pass
 
 
 def _dt(txt):
@@ -128,10 +150,23 @@ def p_normal2(z):
 
 
 # ------------------------------------------------------------------ validacao de um resultado oficial
+def _nums(dz):
+    """Dezenas como inteiros ("01" e 1 viram 1). None se algum valor nao for numero."""
+    out = []
+    for x in dz or []:
+        t = str(x).strip()
+        if not t.isdigit():
+            return None
+        out.append(int(t))
+    return out
+
+
 def validar(slug, conc, r):
     cfg = M.JOGOS[slug]
-    dz = r.get("dezenas") or []
-    checks = []
+    bruto = r.get("dezenas") or []
+    dz = _nums(bruto)
+    checks = [("dezenas numéricas", dz is not None, "" if dz is not None else "valor não numérico")]
+    dz = dz or []
     checks.append(("número do concurso", str(conc).isdigit(), str(conc)))
     d = None
     try:
@@ -139,9 +174,9 @@ def validar(slug, conc, r):
     except ValueError:
         pass
     checks.append(("data válida e não futura", bool(d) and d.date() <= datetime.now().date(), r.get("data") or "sem data"))
-    checks.append((f"quantidade de dezenas = {cfg['K']}", len(dz) == cfg["K"], str(len(dz))))
+    checks.append((f"quantidade de dezenas = {cfg['K']}", len(bruto) == cfg["K"], str(len(bruto))))
     checks.append(("sem dezenas repetidas", len(set(dz)) == len(dz), ""))
-    checks.append((f"dezenas entre {cfg['lo']} e {cfg['hi']}", all(cfg["lo"] <= int(x) <= cfg["hi"] for x in dz), ""))
+    checks.append((f"dezenas entre {cfg['lo']} e {cfg['hi']}", bool(dz) and all(cfg["lo"] <= x <= cfg["hi"] for x in dz), ""))
     return [{"teste": t, "ok": bool(ok), "detalhe": det} for t, ok, det in checks]
 
 
@@ -155,7 +190,7 @@ def registros(L, slug, conc, r):
         t0 = V.hora_sorteio(slug, r["data"])
     except (KeyError, TypeError, ValueError):
         t0 = None
-    sorteadas = set(int(x) for x in r["dezenas"])
+    sorteadas = set(_nums(r.get("dezenas")) or [])
     out = []
 
     def item(origem, ident, nome, dezenas, criado):
@@ -194,8 +229,17 @@ def _cov(a, b, U, p):
 # ------------------------------------------------------------------ relatorios gravados (uma vez)
 def registrar(db, versao_app):
     """Cria o relatorio de cada concurso oficial ainda sem relatorio (ultimos 30). Nunca sobrescreve."""
+    global BLOQUEIO
     novos = []
     with _lock:
+        if ERRO_CARGA:
+            return novos
+        ok, probs = verificar()
+        if not ok:
+            # cadeia comprometida: nao acrescenta nada (seria selar em cima de dados adulterados)
+            BLOQUEIO = {"em": M.agora(), "problemas": probs}
+            return novos
+        BLOQUEIO = None
         ult = DADOS["versoes"][-1] if DADOS["versoes"] else None
         if not ult or ult["versao_app"] != versao_app or ult["modelo_sugestao"] != MODELO_SUGESTAO:
             DADOS["versoes"].append({"em": M.agora(), "versao_app": versao_app, "modelo_sugestao": MODELO_SUGESTAO})
@@ -208,12 +252,19 @@ def registrar(db, versao_app):
                 regs, U, p = registros(L, slug, c, r)
                 existente = DADOS["relatorios"].get(chave)
                 if existente:
-                    atual = sorted(int(x) for x in r["dezenas"])
+                    val = validar(slug, c, r)
+                    if not all(v["ok"] for v in val):
+                        # correcao com resultado invalido: nao e selada; fica pendente
+                        DADOS.setdefault("pendentes", {})[chave + ":correcao"] = {
+                            "em": M.agora(), "falhas": [v for v in val if not v["ok"]], "dezenas": r.get("dezenas"), "data": r.get("data")}
+                        continue
+                    (DADOS.get("pendentes") or {}).pop(chave + ":correcao", None)
+                    atual = sorted(_nums(r["dezenas"]))
                     ja = [x for x in DADOS["correcoes"] if x["relatorio"] == chave]
                     vigente = ja[-1]["depois"] if ja else existente["oficial"]["dezenas"]
                     if atual != sorted(vigente):   # so registra quando muda em relacao a ultima versao conhecida
                         cor = {"relatorio": chave, "em": M.agora(), "antes": vigente, "depois": atual,
-                               "validacao": validar(slug, c, r), "motivo": "resultado oficial diferente do registrado"}
+                               "validacao": val, "motivo": "resultado oficial diferente do registrado"}
                         _selar(cor)
                         DADOS["correcoes"].append(cor)
                     continue
@@ -227,8 +278,8 @@ def registrar(db, versao_app):
                     continue
                 (DADOS.get("pendentes") or {}).pop(chave, None)
                 prov = V.historico(slug, c)
-                oficial = sorted(int(x) for x in r["dezenas"])
-                ordem_of = [int(x) for x in r["ordem"]] if r.get("ordem") else None
+                oficial = sorted(_nums(r["dezenas"]))
+                ordem_of = _nums(r["ordem"]) if r.get("ordem") else None
                 fontes, diverg = {}, []
                 # tipos: igual | ordem_diferente (mesmas dezenas, so a ordem muda: nao e erro) |
                 #        conteudo_diferente (divergencia real) | sem_publicacao (atraso: nao tinha o resultado)
@@ -336,7 +387,7 @@ def analisar(db):
                             "registros": []})
             continue
         ultimos.append({"slug": slug, "nome": cfg["nome"], "concurso": c, "status": st, "data": r.get("data"),
-                        "dezenas": sorted(int(x) for x in r["dezenas"]), "ordem": r.get("ordem"),
+                        "dezenas": sorted(_nums(r.get("dezenas")) or []), "ordem": r.get("ordem"),
                         "validacao": validar(slug, c, r), "registros": regs})
     for u in ultimos:
         for x in u.get("registros", []):
@@ -354,7 +405,8 @@ def analisar(db):
                                                                  "relatorios": len(DADOS["relatorios"]),
                                                                  "registros_na_cadeia": DADOS.get("sequencia") or 0,
                                                                  "ultimo_hash": DADOS.get("ultimo_hash") or "",
-                                                                 "somente_leitura": bool(ERRO_CARGA)},
+                                                                 "somente_leitura": bool(ERRO_CARGA or BLOQUEIO),
+                                                                 "backups": BACKUPS},
                 "pendentes": DADOS.get("pendentes") or {},
                 "relatorios": resumo_rel, "correcoes": DADOS["correcoes"][-30:], "versoes": DADOS["versoes"][-20:],
                 "excluida": "Federal fica fora destas estatísticas: o bilhete não tem dezenas; a conferência dela está na aba Federal."}
