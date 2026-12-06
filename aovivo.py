@@ -61,6 +61,18 @@ MESES = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "ag
 WEB_SEG = 45               # intervalo entre consultas as fontes nao oficiais
 FONTES = {}                # slug -> {nome: {"estado", "dezenas", "em"}}
 PROV = {}                  # slug -> {"concurso", "dezenas", "fontes", "em"}  (resultado nao oficial confirmado)
+HIST = {}                  # "slug:concurso" -> {"provisorio", "fontes"}  (guardado para o relatorio pos-sorteio)
+
+
+def historico(slug, conc):
+    h = HIST.get(f"{slug}:{conc}")
+    if h:
+        return h
+    pv = PROV.get(slug)
+    v = VIGIA.get(slug) or {}
+    if v.get("concurso") == conc:
+        return {"provisorio": pv if pv and pv["concurso"] == conc else None, "fontes": dict(FONTES.get(slug) or {})}
+    return {}
 ESTATISTICA = ("mais sortead", "menos sortead", "mais saem", "atrasad", "frequên", "frequen", "quentes", "frias",
                "estatíst", "estatist", "palpite", "sugest", "aposta", "bolão", "bolao")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
@@ -168,6 +180,8 @@ def vigiar(get_db, lock_db, disparar, ocupado):
             for slug, conc, passados, data in alvos:
                 v = VIGIA.setdefault(slug, {"consultas": 0})
                 if v.get("concurso") != conc:
+                    if v.get("concurso"):   # guarda o que as fontes leram no concurso anterior
+                        HIST[f"{slug}:{v['concurso']}"] = {"provisorio": PROV.get(slug), "fontes": dict(FONTES.get(slug) or {})}
                     v.update(consultas=0, concurso=conc, erro=None, achou_em=None, ultima_web=0)
                     FONTES.pop(slug, None); PROV.pop(slug, None)
                 if slug in M.JOGOS and agora - v.get("ultima_web", 0) >= WEB_SEG:
@@ -188,7 +202,7 @@ def vigiar(get_db, lock_db, disparar, ocupado):
                 v["erro"] = None
                 v["concurso_api"] = int(r["concurso"])
                 nome_of = "Caixa (oficial)" if r.get("fonte") == "caixa" else "Espelho da Caixa"
-                est[nome_of] = {"estado": "achou" if int(r["concurso"]) >= conc else f"ainda no {r['concurso']}", "em": agora,
+                est[nome_of] = {"estado": "publicou" if int(r["concurso"]) >= conc else f"ainda no {r['concurso']}", "em": agora,
                                 "dezenas": r.get("dezenas") if int(r["concurso"]) >= conc else None}
                 if int(r["concurso"]) >= conc and r.get("dezenas"):
                     v["achou_em"] = agora

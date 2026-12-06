@@ -141,7 +141,7 @@
     const manual = c.manual ? c.manual.bolas : [];
     let mostradas = [], oficialCompleto = false, ehManual = false;
     if (c.fontes && c.fontes.length) {
-      const cor = e => e === 'achou' ? 'var(--ok)' : 'var(--mut)';
+      const cor = e => e === 'achou' || e === 'publicou' ? 'var(--ok)' : 'var(--mut)';
       st += `<div style="flex-basis:100%;font-size:12.5px">Fontes: ${c.fontes.map(f => `<span style="color:${cor(f.estado)}">${esc(f.nome)}: ${esc(f.estado)}</span>`).join(' · ')}</div>`;
     }
     const prov = c.status === 'provisorio';

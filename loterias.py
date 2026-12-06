@@ -278,6 +278,18 @@ def atualizar(db, slugs, inicial=10, pausa=0.4):
             continue  # (a Federal e as demais entram sempre: agenda; a Federal tambem guarda resultados)
         L = lot(db, slug)
         ult = baixar(slug)
+        # o endereco de "ultimo resultado" da Caixa pode ficar preso em cache: se o proximo concurso ja devia
+        # ter sido sorteado, busca ele pelo numero
+        prev = L.get("proximo") or {}
+        try:
+            ja_passou = bool(prev.get("data")) and datetime.strptime(prev["data"], "%d/%m/%Y").date() <= datetime.now().date()
+        except ValueError:
+            ja_passou = False
+        if ult and ja_passou and prev.get("concurso") and int(prev["concurso"]) > int(ult["concurso"]) \
+                and str(prev["concurso"]) not in L["resultados"]:
+            r2 = baixar(slug, int(prev["concurso"]))
+            if r2 and r2.get("dezenas") and int(r2["concurso"]) == int(prev["concurso"]):
+                ult = r2
         if not ult:
             log(f"  {TODAS[slug]:<13} sem conexão ({ultimo_erro.get(slug, '?')})")
             continue
@@ -483,6 +495,7 @@ def gerar_lot(L, cfg, conc, seed_extra="", intel=None):
         base_intel = None
     return {"concurso": conc, "dezenas": melhor, "extra": extra, "criado_em": agora(),
             "base_n": len(draws), "base_ate": res[-1][0], "nota": round(melhor_s, 2), "origem": "gerado",
+            "modelo": "equilibrada-v1",
             "inteligencia": base_intel}
 
 

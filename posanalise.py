@@ -1,0 +1,253 @@
+"""Analise pos-sorteio: auditoria dos resultados e avaliacao estatistica dos jogos e das sugestoes.
+
+Principios (iguais aos da Inteligencia Estatistica):
+- So conta como desempenho o que foi registrado ANTES do horario do sorteio.
+- A referencia e o acaso: acertos de um bilhete de n dezenas seguem a hipergeometrica (K sorteadas de U).
+- Bilhetes do mesmo concurso nao sao independentes (dividem o mesmo sorteio): a variancia inclui as covariancias.
+- Varios testes ao mesmo tempo: limite corrigido por Bonferroni.
+- Nada aqui altera modelos ou sugestoes. Frequencia, atraso ou coincidencia nao viram probabilidade futura.
+- Cada concurso oficial gera um relatorio gravado uma unica vez; correcoes posteriores sao acrescentadas, nunca
+  sobrescrevem o original.
+"""
+import json, math, os, threading
+from datetime import datetime
+
+import loterias as M
+import aovivo as V
+
+ARQ = os.path.join(M.PASTA, "dados", "posanalise.json")
+MODELO_SUGESTAO = "equilibrada-v1"
+JANELA = 500                      # concursos considerados nas estatisticas
+_lock = threading.RLock()
+
+
+def _carregar():
+    try:
+        with open(ARQ, encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        d = {}
+    d.setdefault("relatorios", {}); d.setdefault("correcoes", []); d.setdefault("versoes", [])
+    return d
+
+
+DADOS = _carregar()
+DADOS.setdefault("instalado_em", M.agora())
+
+
+def _salvar():
+    os.makedirs(os.path.dirname(ARQ), exist_ok=True)
+    M.gravar_seguro(ARQ, json.dumps(DADOS, ensure_ascii=False))
+
+
+def _dt(txt):
+    for f in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(txt, f)
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def p_normal2(z):
+    return math.erfc(abs(z) / math.sqrt(2))
+
+
+# ------------------------------------------------------------------ validacao de um resultado oficial
+def validar(slug, conc, r):
+    cfg = M.JOGOS[slug]
+    dz = r.get("dezenas") or []
+    checks = []
+    checks.append(("número do concurso", str(conc).isdigit(), str(conc)))
+    d = None
+    try:
+        d = datetime.strptime(r.get("data") or "", "%d/%m/%Y")
+    except ValueError:
+        pass
+    checks.append(("data válida e não futura", bool(d) and d.date() <= datetime.now().date(), r.get("data") or "sem data"))
+    checks.append((f"quantidade de dezenas = {cfg['K']}", len(dz) == cfg["K"], str(len(dz))))
+    checks.append(("sem dezenas repetidas", len(set(dz)) == len(dz), ""))
+    checks.append((f"dezenas entre {cfg['lo']} e {cfg['hi']}", all(cfg["lo"] <= int(x) <= cfg["hi"] for x in dz), ""))
+    return [{"teste": t, "ok": bool(ok), "detalhe": det} for t, ok, det in checks]
+
+
+# ------------------------------------------------------------------ o que conta em cada concurso
+def registros(L, slug, conc, r):
+    """Bilhetes e sugestao principal que existiam antes do sorteio do concurso, com acertos e expectativa."""
+    cfg = M.JOGOS[slug]
+    U, K = cfg["hi"] - cfg["lo"] + 1, cfg["K"]
+    p = K / U
+    try:
+        t0 = V.hora_sorteio(slug, r["data"])
+    except (KeyError, TypeError, ValueError):
+        t0 = None
+    sorteadas = set(int(x) for x in r["dezenas"])
+    out = []
+
+    def item(origem, ident, nome, dezenas, criado):
+        n = len(dezenas)
+        c = _dt(criado)
+        antes = bool(t0 and c and c < t0)
+        k = len(set(dezenas) & sorteadas)
+        return {"origem": origem, "id": ident, "nome": nome, "dezenas": sorted(dezenas), "criado_em": criado,
+                "antes_do_sorteio": antes, "acertos": k, "n": n, "K": K,
+                "esperado": round(n * p, 4), "variancia": n * p * (1 - p) * (U - n) / (U - 1)}
+
+    for j in L.get("jogos", []):
+        if conc in j["concursos"]:
+            out.append(item("meus", j["id"], j.get("nome") or "", j["dezenas"], j.get("criado_em")))
+    # sugestao do app: a versao vigente no horario do sorteio (a ultima criada antes dele)
+    sg = [s for s in L.get("sugestoes", []) if s.get("concurso") == conc and s.get("dezenas")]
+    antes = [s for s in sg if t0 and _dt(s.get("criado_em")) and _dt(s["criado_em"]) < t0]
+    if antes:
+        s = max(antes, key=lambda s: _dt(s["criado_em"]))
+        it = item("app", f"sug-{conc}", "Sugestão do app", s["dezenas"], s["criado_em"])
+        it["modelo"] = s.get("modelo") or "não registrado (sugestão anterior a 06/12/2026)"
+        out.append(it)
+    elif sg:   # so ha sugestao feita depois do sorteio: registra, mas nao conta
+        s = max(sg, key=lambda s: _dt(s.get("criado_em")) or datetime.min)
+        it = item("app", f"sug-{conc}", "Sugestão do app", s["dezenas"], s.get("criado_em"))
+        it["antes_do_sorteio"] = False
+        out.append(it)
+    return out, U, p
+
+
+def _cov(a, b, U, p):
+    o = len(set(a) & set(b))
+    return p * (1 - p) * (o - (len(a) * len(b) - o) / (U - 1))
+
+
+# ------------------------------------------------------------------ relatorios gravados (uma vez)
+def registrar(db, versao_app):
+    """Cria o relatorio de cada concurso oficial ainda sem relatorio (ultimos 30). Nunca sobrescreve."""
+    novos = []
+    with _lock:
+        ult = DADOS["versoes"][-1] if DADOS["versoes"] else None
+        if not ult or ult["versao_app"] != versao_app or ult["modelo_sugestao"] != MODELO_SUGESTAO:
+            DADOS["versoes"].append({"em": M.agora(), "versao_app": versao_app, "modelo_sugestao": MODELO_SUGESTAO})
+        for slug, cfg in M.JOGOS.items():
+            L = db["loterias"].get(slug)
+            if not L:
+                continue
+            for c, r in M.ordenados(L)[-30:]:
+                chave = f"{slug}:{c}"
+                regs, U, p = registros(L, slug, c, r)
+                existente = DADOS["relatorios"].get(chave)
+                if existente:
+                    if sorted(existente["oficial"]["dezenas"]) != sorted(int(x) for x in r["dezenas"]):
+                        DADOS["correcoes"].append({"relatorio": chave, "em": M.agora(), "antes": existente["oficial"]["dezenas"],
+                                                   "depois": sorted(int(x) for x in r["dezenas"]),
+                                                   "motivo": "resultado oficial diferente do registrado"})
+                    continue
+                if not regs:
+                    continue   # concurso sem bilhete nem sugestao: nada a auditar
+                prov = V.historico(slug, c)
+                oficial = sorted(int(x) for x in r["dezenas"])
+                diverg = []
+                if prov.get("provisorio") and sorted(prov["provisorio"]["dezenas"]) != oficial:
+                    diverg.append({"fonte": "resultado não oficial (" + " e ".join(prov["provisorio"]["fontes"]) + ")",
+                                   "leu": prov["provisorio"]["dezenas"]})
+                for nome, e in (prov.get("fontes") or {}).items():
+                    if e.get("dezenas") and sorted(int(x) for x in e["dezenas"]) != oficial and nome != "Caixa (oficial)":
+                        diverg.append({"fonte": nome, "leu": e["dezenas"]})
+                rel = {"id": chave, "slug": slug, "nome": cfg["nome"], "concurso": c, "data": r.get("data"),
+                       "gerado_em": M.agora(), "versao_app": versao_app, "modelo_sugestao_atual": MODELO_SUGESTAO,
+                       "oficial": {"dezenas": oficial, "ordem": r.get("ordem"), "extra": r.get("extra"), "fonte": r.get("fonte"),
+                                   "visto_em": r.get("detectado_em")},
+                       "validacao": validar(slug, c, r),
+                       "provisorio": prov.get("provisorio"), "fontes": {n: {"estado": e.get("estado"), "leu": e.get("dezenas")}
+                                                                       for n, e in (prov.get("fontes") or {}).items()},
+                       "divergencias": diverg,
+                       "registros": [{k: v for k, v in x.items() if k != "variancia"} for x in regs]}
+                # retroativo = o resultado ja estava no app antes deste modulo existir (relatorio feito depois)
+                rel["retroativo"] = (DADOS.get("instalado_em") or M.agora()) > (r.get("detectado_em") or "").replace("T", " ")[:16]
+                DADOS["relatorios"][chave] = rel
+                novos.append(chave)
+        _salvar()
+    return novos
+
+
+# ------------------------------------------------------------------ estatisticas acumuladas
+def analisar(db):
+    linhas, series, ultimos = [], {}, []
+    testes = 0
+    for slug, cfg in M.JOGOS.items():
+        L = db["loterias"].get(slug)
+        if not L:
+            continue
+        res = M.ordenados(L)[-JANELA:]
+        for origem in ("meus", "app"):
+            N = obs = esp = var = 0.0
+            serie = []
+            for c, r in res:
+                regs, U, p = registros(L, slug, c, r)
+                regs = [x for x in regs if x["origem"] == origem and x["antes_do_sorteio"]]
+                if not regs:
+                    continue
+                v = sum(x["variancia"] for x in regs)
+                for i in range(len(regs)):
+                    for j in range(i + 1, len(regs)):
+                        v += 2 * _cov(regs[i]["dezenas"], regs[j]["dezenas"], U, p)
+                N += len(regs); obs += sum(x["acertos"] for x in regs); esp += sum(x["esperado"] for x in regs); var += v
+                serie.append({"concurso": c, "dif": round(obs - esp, 4), "banda": round(1.96 * math.sqrt(var), 4), "n": int(N)})
+            if not N:
+                continue
+            testes += 1
+            z = (obs - esp) / math.sqrt(var) if var > 0 else 0.0
+            linhas.append({"slug": slug, "nome": cfg["nome"], "origem": origem, "bilhetes": int(N), "concursos": len(serie),
+                           "media_obs": round(obs / N, 4), "media_esp": round(esp / N, 4),
+                           "faixa_acaso": [round(max(0.0, (esp - 1.96 * math.sqrt(var)) / N), 4), round((esp + 1.96 * math.sqrt(var)) / N, 4)],
+                           "z": round(z, 3), "p": p_normal2(z)})
+            series[f"{slug}:{origem}"] = serie
+    alfa = 0.05 / max(1, testes)
+    for l in linhas:
+        if l["bilhetes"] < 30:
+            l["veredito"] = "amostra pequena"
+        elif l["p"] < alfa:
+            l["veredito"] = "acima do acaso" if l["z"] > 0 else "abaixo do acaso"
+        else:
+            l["veredito"] = "compatível com o acaso"
+    # ultimo concurso de cada modalidade (oficial ou nao oficial do ao vivo)
+    hoje_card = {c["slug"]: c for c in V.painel(db)["cards"]}
+    for slug, cfg in M.JOGOS.items():
+        L = db["loterias"].get(slug)
+        if not L:
+            continue
+        card = hoje_card.get(slug)
+        if card and card.get("status") == "provisorio":
+            c = card["concurso"]
+            r = {"dezenas": card["resultado"]["dezenas"], "data": card["data"]}
+            regs, _, _ = registros(L, slug, c, r)
+            ultimos.append({"slug": slug, "nome": cfg["nome"], "concurso": c, "status": "provisório",
+                            "fontes": card["resultado"]["fontes"], "dezenas": r["dezenas"], "registros": regs})
+            continue
+        res = M.ordenados(L)
+        if not res:
+            continue
+        c, r = res[-1]
+        regs, _, _ = registros(L, slug, c, r)
+        st = "oficial"
+        if card and card.get("status") in ("aguardando", "sorteando"):
+            ultimos.append({"slug": slug, "nome": cfg["nome"], "concurso": card["concurso"], "status": "aguardando resultado",
+                            "registros": []})
+            continue
+        ultimos.append({"slug": slug, "nome": cfg["nome"], "concurso": c, "status": st, "data": r.get("data"),
+                        "dezenas": sorted(int(x) for x in r["dezenas"]), "ordem": r.get("ordem"),
+                        "validacao": validar(slug, c, r), "registros": regs})
+    for u in ultimos:
+        for x in u.get("registros", []):
+            x.pop("variancia", None)
+    with _lock:
+        rels = sorted(DADOS["relatorios"].values(), key=lambda x: (x["data"][6:] + x["data"][3:5] + x["data"][:2]) if x.get("data") else "", reverse=True)
+        resumo_rel = [{"id": x["id"], "nome": x["nome"], "concurso": x["concurso"], "data": x["data"], "gerado_em": x["gerado_em"],
+                       "retroativo": x.get("retroativo"), "divergencias": len(x["divergencias"]),
+                       "valido": all(v["ok"] for v in x["validacao"]),
+                       "contados": sum(1 for r in x["registros"] if r["antes_do_sorteio"])} for x in rels[:60]]
+        return {"linhas": linhas, "series": series, "alfa": alfa, "testes": testes, "ultimos": ultimos,
+                "relatorios": resumo_rel, "correcoes": DADOS["correcoes"][-30:], "versoes": DADOS["versoes"][-20:],
+                "excluida": "Federal fica fora destas estatísticas: o bilhete não tem dezenas; a conferência dela está na aba Federal."}
+
+
+def relatorio(rid):
+    with _lock:
+        return DADOS["relatorios"].get(rid)

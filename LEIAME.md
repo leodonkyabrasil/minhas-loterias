@@ -13,6 +13,16 @@ Enquanto o app estiver aberto, ele busca os resultados na Caixa sozinho: assim q
 
 As loterias com cadastro e análise são Mega-Sena, Lotofácil, Quina, Timemania, Dia de Sorte e Lotomania. A agenda mostra as 11 modalidades: essas seis, mais Dupla Sena, Super Sete, +Milionária, Federal e Loteca.
 
+## Pós-sorteio
+
+A aba **Pós-sorteio** audita os resultados e compara os seus acertos com o puro acaso. Ela não gera nem altera jogos ou sugestões.
+
+- **Último concurso de cada loteria:** resultado (oficial ou não oficial), validação (número do concurso, data, quantidade de dezenas, repetições, faixa), ordem da extração quando a fonte informa, e acertos de cada bilhete e da sugestão do app ("2 de 6 · esperado 0,60").
+- **Só conta o que foi registrado antes do horário do sorteio.** Bilhetes cadastrados depois aparecem, mas não entram nas estatísticas. Da sugestão do app vale a versão que estava em vigor no horário do sorteio.
+- **Desempenho acumulado:** média de acertos observada × esperada (hipergeométrica: n × K ÷ U), faixa de 95% do acaso, p e veredito, separado por loteria e por origem (meus jogos × sugestões do app). A variância considera que bilhetes do mesmo concurso dividem o mesmo sorteio. Limite corrigido por Bonferroni; com menos de 30 bilhetes o veredito é "amostra pequena". Gráfico dos acertos acumulados acima/abaixo do esperado, com a faixa do acaso.
+- **Relatório automático:** quando a Caixa confirma um resultado, o app grava um relatório do concurso (resultado, validação, o que cada fonte leu, divergências, bilhetes com data de cadastro, versão do app e do modelo de sugestão). Ele é gravado uma vez e não é reescrito; correções da Caixa vão para um histórico separado. Download em JSON. Fica em `dados/posanalise.json`.
+- A Federal fica fora destas estatísticas (o bilhete não tem dezenas); a conferência dela está na aba Federal.
+
 ## Federal
 
 A aba **Federal** tem:
@@ -76,7 +86,7 @@ Todas as fórmulas também aparecem no app, em "Metodologia e fórmulas", no fim
 1. Instale o **Python 3.8 ou mais novo**: https://www.python.org/downloads/
    No Windows, marque **"Add Python to PATH"** na primeira tela da instalação.
 2. Descompacte o `loterias.zip` numa pasta fixa, por exemplo `Documentos\loterias`.
-   Os arquivos precisam ficar juntos: `iniciar.bat`, `app.py`, `loterias.py`, `ui.html`, `intel.js`, `vivo.js`, `federal.js`, `aovivo.py`, `estatistica.py`, `inteligencia.py`, `estrategia.py` e este manual.
+   Os arquivos precisam ficar juntos: `iniciar.bat`, `app.py`, `loterias.py`, `ui.html`, `intel.js`, `vivo.js`, `federal.js`, `posanalise.js`, `aovivo.py`, `posanalise.py`, `estatistica.py`, `inteligencia.py`, `estrategia.py` e este manual.
 
 Não precisa instalar mais nada.
 

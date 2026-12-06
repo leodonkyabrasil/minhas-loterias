@@ -19,9 +19,10 @@ import loterias as M  # noqa: E402
 import inteligencia as I  # noqa: E402
 import estrategia as S  # noqa: E402
 import aovivo as V  # noqa: E402
+import posanalise as P  # noqa: E402
 from urllib.parse import urlparse, parse_qs  # noqa: E402
 
-VERSAO = "2026-12-06.4"   # muda a cada entrega; a tela compara com a dela
+VERSAO = "2026-12-06.5"   # muda a cada entrega; a tela compara com a dela
 PORTA = 8765
 INTERVALO_MIN = 30          # atualizacao normal, enquanto o app estiver aberto
 APOS_SORTEIO_MIN = 10       # primeira busca: 10 min depois do horario do sorteio
@@ -67,6 +68,10 @@ def atualizar_tudo():
             for s in M.JOGOS:
                 novid += [m for m in M.conferir_lot(M.lot(DB, s), M.JOGOS[s]) if m not in novid]
             novid += [m for m in M.conferir_federal(M.lot(DB, "federal")) if m not in novid]
+            try:
+                P.registrar(DB, VERSAO)   # relatorio pos-sorteio de cada concurso oficial novo (gravado uma vez)
+            except Exception:
+                traceback.print_exc()
             M.salvar(DB)
         INFO["novidades"] = (novid + INFO["novidades"])[:30] if novid else INFO["novidades"]
         INFO["log"] = M.LOG[-80:]
@@ -369,11 +374,27 @@ class App(BaseHTTPRequestHandler):
             self.wfile.write(b)
         elif self.path == "/api/estado":
             self._json(estado())
+        elif self.path == "/api/posanalise":
+            with LOCK:
+                out = P.analisar(DB)
+            self._json(out)
+        elif self.path.startswith("/api/posanalise/relatorio"):
+            rid = parse_qs(urlparse(self.path).query).get("id", [""])[0]
+            rel = P.relatorio(rid)
+            if not rel:
+                return self._json({"erro": "relatório não encontrado"}, 404)
+            corpo = json.dumps(rel, ensure_ascii=False, indent=1).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="pos_sorteio_{rid.replace(":", "_")}.json"')
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
         elif self.path == "/api/aovivo":
             with LOCK:
                 out = V.painel(DB)
             self._json(out)
-        elif self.path in ("/intel.js", "/vivo.js", "/federal.js"):
+        elif self.path in ("/intel.js", "/vivo.js", "/federal.js", "/posanalise.js"):
             with open(os.path.join(PASTA, self.path.lstrip("/")), "rb") as f:
                 b = f.read()
             self.send_response(200)

@@ -70,6 +70,7 @@ h2{font-size:22px;margin:22px 0 12px}h2:first-child{margin-top:0}
     <button role="tab" data-t="fed">Federal</button>
     <button role="tab" data-t="sug">Sugestões e análise</button>
     <button role="tab" data-t="vivo" id="tabVivo">Ao vivo</button>
+    <button role="tab" data-t="pos">Pós-sorteio</button>
     <button role="tab" data-t="res">Resultados</button>
     <button role="tab" data-t="est">Estratégia</button>
     <button role="tab" data-t="intel">Inteligência Estatística</button>
@@ -163,10 +164,11 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px;min-height:32px}
 <script src="/intel.js"></script>
 <script src="/vivo.js"></script>
 <script src="/federal.js"></script>
+<script src="/posanalise.js"></script>
 
 <script>
 {
-const VERSAO_UI='2026-12-06.4';
+const VERSAO_UI='2026-12-06.5';
 let openRes=new Set(),sigAnt='',S=null,tab='inicio',filt='todas',novo={slug:'megasena',sel:new Set()},resSlug='megasena',sugSlug=null,poll=null;
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -429,13 +431,13 @@ function render(){
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===tab));
   const keep={};['fConc','fQtd','fEx','fNome'].forEach(i=>{const e=$(i);if(e)keep[i]=e.value});
   const velho=S.versao!==VERSAO_UI?`<div class="alert err">Os arquivos do app foram atualizados, mas o motor antigo ainda está rodando. Dê dois cliques no <b>iniciar.bat</b>, espere 5 segundos e aperte F5. Algumas funções podem dar erro até lá.</div>`:'';
-  $('main').innerHTML=velho+{inicio:vInicio,jogos:vJogos,novo:vNovo,sug:vSug,res:vRes,est:vEst,fed:()=>window.Federal?Federal.html():'<div class="empty">Módulo da Federal não encontrado (federal.js).</div>',vivo:()=>window.Vivo?Vivo.html():'<div class="empty">Módulo ao vivo não encontrado (vivo.js).</div>',intel:()=>window.Intel?Intel.html():'<div class="empty">Módulo de inteligência não encontrado (intel.js).</div>'}[tab]();
+  $('main').innerHTML=velho+{inicio:vInicio,jogos:vJogos,novo:vNovo,sug:vSug,res:vRes,est:vEst,pos:()=>window.PosAnalise?PosAnalise.html():'<div class="empty">Módulo pós-sorteio não encontrado (posanalise.js).</div>',fed:()=>window.Federal?Federal.html():'<div class="empty">Módulo da Federal não encontrado (federal.js).</div>',vivo:()=>window.Vivo?Vivo.html():'<div class="empty">Módulo ao vivo não encontrado (vivo.js).</div>',intel:()=>window.Intel?Intel.html():'<div class="empty">Módulo de inteligência não encontrado (intel.js).</div>'}[tab]();
   tick();
   if(tab==='novo')for(const i in keep){const e=$(i);if(e&&keep[i]!==undefined&&!(i==='fConc'&&keep[i]===''))e.value=keep[i]}
 }
 
 /* ---------- eventos ---------- */
-$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b){tab=b.dataset.t;if(tab==='est')carregarEst();if(tab==='intel'&&window.Intel)Intel.carregar(true);if(tab==='vivo'&&window.Vivo)Vivo.carregar();render();window.scrollTo(0,0)}});
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b){tab=b.dataset.t;if(tab==='est')carregarEst();if(tab==='intel'&&window.Intel)Intel.carregar(true);if(tab==='vivo'&&window.Vivo)Vivo.carregar();if(tab==='pos'&&window.PosAnalise)PosAnalise.carregar();render();window.scrollTo(0,0)}});
 window.App={render:()=>{if(S)render()},toast,estado:()=>S,acao:(p,b)=>acao(p,b),tab:()=>tab,ultima:()=>S&&S.ultima?S.ultima.slice(8,10)+'/'+S.ultima.slice(5,7)+' às '+S.ultima.slice(11):''};
 $('main').addEventListener('input',e=>{if(tab==='intel'&&window.Intel)Intel.mudanca(e)});
 $('main').addEventListener('change',e=>{if(tab==='intel'&&window.Intel)Intel.mudanca(e);
@@ -450,6 +452,7 @@ $('main').addEventListener('click',e=>{
   if(tab==='intel'&&window.Intel&&Intel.clique(e))return;
   if(tab==='vivo'&&window.Vivo&&Vivo.clique(e))return;
   if(tab==='fed'&&window.Federal&&Federal.clique(e))return;
+  if(tab==='pos'&&window.PosAnalise&&PosAnalise.clique(e))return;
   if(tab==='est'){const bb=e.target.closest('button');if(bb){const dd=bb.dataset;
     if(dd.fin){api('/api/financeiro/completar',{slug:dd.fin}).then(r=>{EST=r;render();toast(r.msg);pollEst()}).catch(er=>toast(er.message));return}
     if(bb.id==='finParar'){api('/api/financeiro/parar',{}).then(()=>setTimeout(carregarEst,800));return}
