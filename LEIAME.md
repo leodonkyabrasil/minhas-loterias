@@ -13,6 +13,14 @@ Enquanto o app estiver aberto, ele busca os resultados na Caixa sozinho: assim q
 
 As loterias com cadastro e análise são Mega-Sena, Lotofácil, Quina, Timemania, Dia de Sorte e Lotomania. A agenda mostra as 11 modalidades: essas seis, mais Dupla Sena, Super Sete, +Milionária, Federal e Loteca.
 
+## Federal
+
+A aba **Federal** tem:
+- **Sugestão de bilhetes:** o botão sorteia 5 números ao acaso, entre 00001 e 83999 (faixa que existe em qualquer extração atual), para você procurar na lotérica. Cada bilhete concorre aos 5 prêmios. Na Federal todos os bilhetes têm a mesma chance e o prêmio não é dividido, então a sugestão não dá vantagem; é só para facilitar a escolha.
+- **Cadastro:** número do bilhete, frações (1 a 10), concurso e quantas extrações repetir.
+- **Conferência automática** a cada resultado: 1º ao 5º prêmio; milhar, centena e dezena de qualquer prêmio; aproximação anterior e posterior ao 1º; dezenas finais próximas à do 1º; unidade do 1º. Quando o bilhete se encaixa em mais de uma faixa, o app mostra a que paga mais no rateio e lista as outras. O valor mostrado é proporcional às suas frações. Também avisa "QUASE!" quando o bilhete tem só um algarismo diferente de um prêmio.
+- Os bilhetes aparecem também na aba **Ao vivo** no dia do sorteio.
+
 ## Ao vivo
 
 A aba **Ao vivo** mostra os sorteios do dia. A Caixa não publica bola por bola: o resultado aparece completo, alguns minutos depois do sorteio. Por isso a aba funciona assim:
@@ -67,7 +75,7 @@ Todas as fórmulas também aparecem no app, em "Metodologia e fórmulas", no fim
 1. Instale o **Python 3.8 ou mais novo**: https://www.python.org/downloads/
    No Windows, marque **"Add Python to PATH"** na primeira tela da instalação.
 2. Descompacte o `loterias.zip` numa pasta fixa, por exemplo `Documentos\loterias`.
-   Os arquivos precisam ficar juntos: `iniciar.bat`, `app.py`, `loterias.py`, `ui.html`, `intel.js`, `vivo.js`, `aovivo.py`, `estatistica.py`, `inteligencia.py`, `estrategia.py` e este manual.
+   Os arquivos precisam ficar juntos: `iniciar.bat`, `app.py`, `loterias.py`, `ui.html`, `intel.js`, `vivo.js`, `federal.js`, `aovivo.py`, `estatistica.py`, `inteligencia.py`, `estrategia.py` e este manual.
 
 Não precisa instalar mais nada.
 

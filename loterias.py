@@ -487,6 +487,125 @@ def gerar_lot(L, cfg, conc, seed_extra="", intel=None):
 
 
 # ---------------------------------------------------------------- conferencia
+# ---------------------------------------------------------------- Loteria Federal (bilhetes)
+FED_SUGESTAO_MAX = 83999   # menor emissao atual e 84 mil: numeros ate 83999 existem em qualquer extracao
+# ordem usada so quando o rateio nao informa valores; com valores, vale a faixa que paga mais
+FED_FAIXAS = ["principal", "aproximacao", "milhar", "centena", "dezena", "dezena_final", "unidade"]
+
+
+def _valor_faixa(tipo, n, rateio):
+    for f in rateio or []:
+        nomef = (f.get("faixa") or "").lower()
+        if not isinstance(f.get("premio"), (int, float)):
+            continue
+        if tipo == "principal":
+            ok = nomef.startswith(f"{n}º") or nomef.startswith(f"{n}o ") or f"{n}º prêmio" in nomef or f"{n}º premio" in nomef
+        elif tipo == "dezena_final":
+            ok = "final" in nomef or "finais" in nomef
+        elif tipo == "dezena":
+            ok = "dezena" in nomef and "final" not in nomef and "finais" not in nomef
+        elif tipo == "aproximacao":
+            ok = "aproxima" in nomef and (n != 1 or "2º" not in nomef)
+        else:
+            ok = tipo in nomef
+        if ok:
+            return f["premio"]
+    return None
+
+
+def bilhete_ok(x):
+    t = "".join(ch for ch in str(x or "") if ch.isdigit())
+    if not t or len(t) > 5 or int(t) == 0:
+        raise ValueError("Bilhete da Federal: número de 00001 a 99999")
+    return t.zfill(5)
+
+
+def novo_bilhete_federal(db, numero, concurso, fracoes=1, nome="", qtd=1):
+    fr = max(1, min(int(fracoes or 1), 10))
+    qtd = max(1, min(int(qtd or 1), 12))
+    j = {"id": f"federal-{int(time.time() * 1000)}-{random.randint(100, 999)}", "nome": (nome or "").strip()[:60],
+         "bilhete": bilhete_ok(numero), "fracoes": fr, "concursos": [int(concurso) + i for i in range(qtd)],
+         "criado_em": agora(), "conferencias": {}}
+    lot(db, "federal")["jogos"].append(j)
+    return j
+
+
+def avaliar_federal(bilhete, r, fracoes=10):
+    """Regras da Caixa: 5 premios; milhar, centena ou dezena de qualquer um deles; aproximacao anterior e
+    posterior ao 1o premio; dezena final igual a uma das 3 anteriores ou 3 posteriores a do 1o premio
+    (exceto os da aproximacao); unidade do 1o premio. Lista todas as coincidencias, a mais valiosa primeiro."""
+    b = bilhete_ok(bilhete)
+    P = [str(p).zfill(5)[-5:] for p in r["dezenas"]][:5]
+    ac = []
+    for i, p in enumerate(P):
+        if b == p:
+            ac.append(("principal", i + 1, f"{i + 1}º prêmio"))
+    for i, p in enumerate(P):
+        if b == p:
+            continue
+        if b[-4:] == p[-4:]:
+            ac.append(("milhar", i + 1, f"milhar do {i + 1}º prêmio"))
+        elif b[-3:] == p[-3:]:
+            ac.append(("centena", i + 1, f"centena do {i + 1}º prêmio"))
+        elif b[-2:] == p[-2:]:
+            ac.append(("dezena", i + 1, f"dezena do {i + 1}º prêmio"))
+    aprox = False
+    if P:
+        p1 = int(P[0])
+        if int(b) in (p1 - 1, p1 + 1):
+            aprox = True
+            ac.append(("aproximacao", 1, f"aproximação {'anterior' if int(b) == p1 - 1 else 'posterior'} ao 1º prêmio"))
+        finais = {(p1 % 100 + k) % 100 for k in (-3, -2, -1, 1, 2, 3)}
+        if not aprox and int(b[-2:]) in finais:
+            ac.append(("dezena_final", 1, "dezena final próxima à do 1º prêmio"))
+        if b != P[0] and b[-1] == P[0][-1]:
+            ac.append(("unidade", 1, "unidade do 1º prêmio"))
+    rat = r.get("rateio") or []
+    ac = [(t, n, txt, _valor_faixa(t, n, rat)) for t, n, txt in ac]
+    if any(x[3] for x in ac):
+        ac.sort(key=lambda x: (-(x[3] or 0), FED_FAIXAS.index(x[0]), x[1]))
+    else:
+        ac.sort(key=lambda x: (FED_FAIXAS.index(x[0]), x[1]))
+    melhor = ac[0] if ac else None
+    valor = melhor[3] if melhor else None
+    quase = None
+    if not melhor or melhor[0] not in ("principal",):
+        for i, p in enumerate(P):
+            dif = sum(1 for x, y in zip(b, p) if x != y)
+            if dif == 1:
+                quase = f"um algarismo diferente do {i + 1}º prêmio ({p})"; break
+    return {"bilhete": b, "premiado": bool(melhor), "melhor": melhor[2] if melhor else None,
+            "tipo": melhor[0] if melhor else None, "todos": [a[2] for a in ac],
+            "premio_bilhete_inteiro": valor, "premio_suas_fracoes": round(valor * fracoes / 10, 2) if valor else None,
+            "fracoes": fracoes, "quase": quase, "em": agora()}
+
+
+def conferir_federal(L):
+    msgs = []
+    for j in L.get("jogos", []):
+        for c in j["concursos"]:
+            r = L["resultados"].get(str(c))
+            if not r or str(c) in j["conferencias"]:
+                continue
+            v = avaliar_federal(j["bilhete"], r, j.get("fracoes", 1))
+            j["conferencias"][str(c)] = v
+            if v["premiado"]:
+                sinal = f"PREMIADO! {v['melhor']}" + (f" {brl(v['premio_suas_fracoes'])}" if v["premio_suas_fracoes"] else "")
+            elif v["quase"]:
+                sinal = f"QUASE! {v['quase']}"
+            else:
+                sinal = "não premiado"
+            m = f"Federal {c}: bilhete {v['bilhete']} · {sinal}"
+            msgs.append(m)
+            log("  " + m)
+    return msgs
+
+
+def sugerir_federal(n=5):
+    rng = random.SystemRandom()
+    return [f"{x:05d}" for x in rng.sample(range(1, FED_SUGESTAO_MAX + 1), n)]
+
+
 def brl(v):
     return ("R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")) if isinstance(v, (int, float)) else ""
 
@@ -580,6 +699,7 @@ def rodar(db, slugs, etapas, sims=None, gravar=True):
         log("\nConferindo jogos...")
         for s in slugs:
             novidades += conferir_lot(lot(db, s), JOGOS[s])
+        novidades += conferir_federal(lot(db, "federal"))
         if not novidades:
             log("  nada novo para conferir")
     if "analisar" in etapas or "gerar" in etapas:

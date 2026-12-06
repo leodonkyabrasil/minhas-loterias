@@ -139,7 +139,8 @@ def painel(db):
                     vigia={"ultima": _iso(v.get("ultima")), "consultas": v.get("consultas", 0), "erro": v.get("erro"),
                            "concurso_api": v.get("concurso_api")} if v.get("concurso") == conc else None,
                     manual=MARC.get(f"{slug}:{conc}"),
-                    jogos=[{"id": j["id"], "nome": j.get("nome") or "", "dezenas": j["dezenas"], "extra": j.get("extra"),
+                    jogos=[{"id": j["id"], "nome": j.get("nome") or "", "dezenas": j.get("dezenas"), "extra": j.get("extra"),
+                            "bilhete": j.get("bilhete"), "fracoes": j.get("fracoes"),
                             "conferencia": (j.get("conferencias") or {}).get(str(conc))}
                            for j in L.get("jogos", []) if conc in j["concursos"]])
         cards.append(card)

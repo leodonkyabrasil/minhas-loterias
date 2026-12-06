@@ -1,3 +1,10 @@
+# dados pessoais e gerados pelo app (jogos, apostas, historico, analises) - nunca enviar
 dados/
+*.bak
+*.tmp
 __pycache__/
 *.pyc
+.DS_Store
+Thumbs.db
+dados/
+__pycache__/

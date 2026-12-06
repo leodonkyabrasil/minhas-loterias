@@ -151,7 +151,7 @@
         const r = c.resultado;
         if (r.extra) corpo += `<div style="margin-top:8px"><span class="tag" style="font-size:15px">${c.extra_tipo === 'mes' ? 'Mês da Sorte' : 'Time do Coração'}: ${esc(r.extra)}</span></div>`;
         const f = (r.rateio || [])[0];
-        if (f) corpo += `<div class="vv-aviso">${esc(f.faixa)}: ${f.ganhadores ? `${f.ganhadores} ganhador(es) · ${brl(f.premio)}` : 'ninguém acertou' + (r.acumulou ? ' · acumulou' : '')}</div>`;
+        if (f && c.slug !== 'federal') corpo += `<div class="vv-aviso">${esc(f.faixa)}: ${f.ganhadores ? `${f.ganhadores} ganhador(es) · ${brl(f.premio)}` : 'ninguém acertou' + (r.acumulou ? ' · acumulou' : '')}</div>`;
         corpo += `<div class="vv-acoes"><button type="button" data-vv-rever="${k}">Rever o sorteio ${c.slug === 'federal' ? 'prêmio por prêmio' : 'bola por bola'}</button></div>`;
         if (manual.length && c.slug !== 'federal') {
           const of = new Set(seq), certas = manual.filter(x => of.has(x)), erradas = manual.filter(x => !of.has(x));
@@ -171,9 +171,19 @@
           <div class="vv-aviso">Toque em cada dezena assim que ela aparecer na transmissão (${manual.length} de ${c.K}). Tocar de novo desmarca. Isso só serve para conferir na hora: quando a Caixa publicar, o resultado oficial substitui as suas marcações.</div>`;
       }
     } else {
-      corpo += `<div class="vv-aviso">A Federal aparece aqui assim que a Caixa publicar os 5 prêmios.</div>`;
+      corpo += `<div class="vv-aviso">A Federal aparece aqui assim que a Caixa publicar os 5 prêmios. Seus bilhetes são conferidos automaticamente.</div>`;
     }
     if (c.slug !== 'federal') corpo += bilhetes(c, mostradas, oficialCompleto, ehManual);
+    else if (c.jogos.length) {
+      corpo += `<div class="mut" style="margin-top:6px;font-weight:600">Seus bilhetes (${c.jogos.length})</div>` + c.jogos.map(j => {
+        const v = j.conferencia, igual = mostradas.includes(j.bilhete);
+        let r = '';
+        if (oficialCompleto && v) r = v.premiado ? `<div class="vv-res win">PREMIADO! ${esc(v.melhor)}${v.premio_suas_fracoes ? ' · ' + brl(v.premio_suas_fracoes) : ''}</div>`
+          : v.quase ? `<div class="vv-res quase">QUASE! ${esc(v.quase)}</div>` : '<div class="vv-res">não premiado</div>';
+        else if (igual) r = '<div class="vv-res win">Saiu o seu número!</div>';
+        return `<div class="vv-bil"><b>${esc(j.nome || 'Bilhete')}</b> <span style="font:700 20px 'JetBrains Mono',monospace;letter-spacing:2px">${esc(j.bilhete)}</span> <span class="tag">${j.fracoes} fração(ões)</span>${r}</div>`;
+      }).join('');
+    }
 
     return `<div class="card vv" style="--c:${c.cor}"><div class="hd"><b>${esc(c.nome)} · concurso ${c.concurso}</b><span>hoje às ${hh}</span></div>
       <div class="bd"><div class="vv-st">${st}</div>${corpo}</div></div>`;

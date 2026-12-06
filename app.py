@@ -21,7 +21,7 @@ import estrategia as S  # noqa: E402
 import aovivo as V  # noqa: E402
 from urllib.parse import urlparse, parse_qs  # noqa: E402
 
-VERSAO = "2026-12-05.12"   # muda a cada entrega; a tela compara com a dela
+VERSAO = "2026-12-06.2"   # muda a cada entrega; a tela compara com a dela
 PORTA = 8765
 INTERVALO_MIN = 30          # atualizacao normal, enquanto o app estiver aberto
 APOS_SORTEIO_MIN = 10       # primeira busca: 10 min depois do horario do sorteio
@@ -66,6 +66,7 @@ def atualizar_tudo():
             DB.clear(); DB.update(copia)
             for s in M.JOGOS:
                 novid += [m for m in M.conferir_lot(M.lot(DB, s), M.JOGOS[s]) if m not in novid]
+            novid += [m for m in M.conferir_federal(M.lot(DB, "federal")) if m not in novid]
             M.salvar(DB)
         INFO["novidades"] = (novid + INFO["novidades"])[:30] if novid else INFO["novidades"]
         INFO["log"] = M.LOG[-80:]
@@ -333,7 +334,12 @@ def estado():
                 "pop_sugestao": pop(s, sug["dezenas"], L) if sug else None,
                 "intel": I.ultimo_resumo(s),
             }
-        return {"versao": VERSAO, "precos": precos(), "agora": M.agora(), "config": cfgs, "agenda": M.agenda_lista(DB), "loterias": lots,
+        F = M.lot(DB, "federal")
+        fres = M.ordenados(F)
+        federal = {"proximo": F.get("proximo") or {}, "proximo_concurso": M.proximo_concurso(F),
+                   "resultados": [{"concurso": c, **r} for c, r in reversed(fres[-10:])],
+                   "jogos": F.get("jogos", []), "sugestao": F.get("sugestao_federal")}
+        return {"versao": VERSAO, "precos": precos(), "federal": federal, "agora": M.agora(), "config": cfgs, "agenda": M.agenda_lista(DB), "loterias": lots,
                 "meses": M.MESES, "proxima_ms": int(INFO["proxima"] * 1000), "intervalo_min": INTERVALO_MIN,
                 **{k: INFO[k] for k in ("atualizando", "ultima", "novidades", "erro")}}
 
@@ -367,7 +373,7 @@ class App(BaseHTTPRequestHandler):
             with LOCK:
                 out = V.painel(DB)
             self._json(out)
-        elif self.path in ("/intel.js", "/vivo.js"):
+        elif self.path in ("/intel.js", "/vivo.js", "/federal.js"):
             with open(os.path.join(PASTA, self.path.lstrip("/")), "rb") as f:
                 b = f.read()
             self.send_response(200)
@@ -401,7 +407,13 @@ class App(BaseHTTPRequestHandler):
             self._json({"erro": "não encontrado"}, 404)
 
     def do_POST(self):
-        if self.headers.get("Origin") not in (None, f"http://127.0.0.1:{PORTA}", f"http://localhost:{PORTA}"):
+        # aceita so pedidos da propria pagina do app: no PC (localhost) ou pelo endereco publico do
+        # Cloudflare Tunnel (a origem tem de ser igual ao endereco pelo qual o app foi aberto)
+        host = (self.headers.get("Host") or "").strip()
+        permitidas = {f"http://127.0.0.1:{PORTA}", f"http://localhost:{PORTA}"}
+        if host:
+            permitidas |= {f"https://{host}", f"http://{host}"}
+        if self.headers.get("Origin") not in permitidas | {None}:
             return self._json({"erro": "origem não permitida"}, 403)
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -505,6 +517,28 @@ class App(BaseHTTPRequestHandler):
                                  min(int(d.get("alvo") or 1000), 1000), bool(d.get("lacunas"))), daemon=True).start()
                 time.sleep(0.2)
                 return self._json({"ok": True, "msg": "Baixando histórico em segundo plano"})
+            if rota.startswith("/api/federal/"):
+                with LOCK:
+                    F = M.lot(DB, "federal")
+                    if rota == "/api/federal/bilhete":
+                        conc = int(d.get("concurso") or M.proximo_concurso(F) or 0)
+                        if not conc:
+                            return self._json({"erro": "informe o concurso"}, 400)
+                        j = M.novo_bilhete_federal(DB, d.get("numero"), conc, d.get("fracoes") or 1, d.get("nome") or "", d.get("qtd") or 1)
+                        M.conferir_federal(F)   # se o resultado desse concurso ja existir, confere na hora
+                        msg = f"Bilhete {j['bilhete']} salvo para o concurso {j['concursos'][0]}" + (f" até {j['concursos'][-1]}" if len(j["concursos"]) > 1 else "")
+                    elif rota == "/api/federal/excluir":
+                        antes = len(F["jogos"])
+                        F["jogos"] = [j for j in F["jogos"] if j["id"] != d.get("id")]
+                        msg = "Bilhete excluído" if len(F["jogos"]) < antes else "Bilhete não encontrado"
+                    elif rota == "/api/federal/sugestao":
+                        F["sugestao_federal"] = {"numeros": M.sugerir_federal(5), "concurso": M.proximo_concurso(F), "em": M.agora()}
+                        msg = "Novos números sorteados"
+                    else:
+                        return self._json({"erro": "não encontrado"}, 404)
+                    M.salvar(DB)
+                out = estado(); out["msg"] = msg
+                return self._json(out)
             slug = d.get("slug")
             if slug not in M.JOGOS:
                 return self._json({"erro": "loteria inválida"}, 400)
