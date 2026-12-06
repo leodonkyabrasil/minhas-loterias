@@ -93,7 +93,7 @@ def extrair(texto, conc, cfg, passados):
     ja conhecido (as materias tambem listam os concursos anteriores)."""
     pos = texto.find(str(conc))
     if pos < 0:
-        return None, "página sem o concurso"
+        return None, "página sem o concurso", None
     for m in _RUN.finditer(texto, pos):
         antes = texto[max(0, m.start() - 80):m.start()].lower()
         if any(p in antes for p in ESTATISTICA):   # "mais sorteadas", "atrasadas" etc. nao sao o resultado
@@ -106,8 +106,8 @@ def extrair(texto, conc, cfg, passados):
             if frozenset(seq) in passados:
                 continue
             if len(nums) == cfg["K"] or i == 0:
-                return sorted(seq), "achou"
-    return None, "sem números ainda"
+                return sorted(seq), "achou", seq
+    return None, "sem números ainda", None
 
 
 def consultar_web(slug, conc, passados, data):
@@ -121,10 +121,10 @@ def consultar_web(slug, conc, passados, data):
         nome, modelo = item
         url = modelo.format(**campos)
         try:
-            dz, estado = extrair(_texto(url), conc, cfg, passados)
+            dz, estado, ordem = extrair(_texto(url), conc, cfg, passados)
         except Exception as e:
-            dz, estado = None, ("sem página" if "404" in str(e) else "sem resposta")
-        est[nome] = {"estado": estado, "dezenas": dz, "em": time.time(), "url": url}
+            dz, estado, ordem = None, ("sem página" if "404" in str(e) else "sem resposta"), None
+        est[nome] = {"estado": estado, "dezenas": dz, "ordem": ordem, "em": time.time(), "url": url}
         return nome, dz
 
     with ThreadPoolExecutor(max_workers=len(FONTES_WEB)) as ex:

@@ -9,7 +9,7 @@ Principios (iguais aos da Inteligencia Estatistica):
 - Cada concurso oficial gera um relatorio gravado uma unica vez; correcoes posteriores sao acrescentadas, nunca
   sobrescrevem o original.
 """
-import json, math, os, threading
+import hashlib, json, math, os, threading
 from datetime import datetime
 
 import loterias as M
@@ -33,6 +33,40 @@ def _carregar():
 
 DADOS = _carregar()
 DADOS.setdefault("instalado_em", M.agora())
+MIN_CONCURSOS = 30                # veredito so com 30 concursos independentes (nao bilhetes)
+
+
+# ------------------------------------------------------------------ selo de integridade (cadeia SHA-256)
+def _hash(rel):
+    corpo = {k: v for k, v in rel.items() if k not in ("hash", "selo")}
+    return hashlib.sha256(json.dumps(corpo, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _selar(rel, depois=False):
+    rel["hash_anterior"] = DADOS.get("ultimo_hash") or ""
+    rel["sequencia"] = DADOS.get("sequencia", 0) + 1
+    rel["hash"] = _hash(rel)
+    rel["selo"] = {"em": M.agora(), "selado_depois": depois}
+    DADOS["ultimo_hash"] = rel["hash"]; DADOS["sequencia"] = rel["sequencia"]
+
+
+def verificar():
+    """Recalcula o selo de cada relatorio e confere a cadeia. Devolve (ok, lista de problemas)."""
+    rels = sorted((r for r in DADOS["relatorios"].values() if r.get("hash")), key=lambda r: r["sequencia"])
+    probs, ant = [], ""
+    for r in rels:
+        if _hash(r) != r["hash"]:
+            probs.append(f"{r['id']}: conteúdo alterado depois de gravado")
+        if r.get("hash_anterior", "") != ant:
+            probs.append(f"{r['id']}: cadeia quebrada (relatório anterior removido ou alterado)")
+        ant = r["hash"]
+    return not probs, probs
+
+
+# relatorios da versao anterior, ainda sem selo, sao selados agora (marcados como "selado depois")
+for _r in sorted(DADOS["relatorios"].values(), key=lambda r: r.get("gerado_em") or ""):
+    if not _r.get("hash"):
+        _selar(_r, depois=True)
 
 
 def _salvar():
@@ -143,24 +177,41 @@ def registrar(db, versao_app):
                     continue   # concurso sem bilhete nem sugestao: nada a auditar
                 prov = V.historico(slug, c)
                 oficial = sorted(int(x) for x in r["dezenas"])
-                diverg = []
+                ordem_of = [int(x) for x in r["ordem"]] if r.get("ordem") else None
+                fontes, diverg = {}, []
+                # tipos: igual | ordem_diferente (mesmas dezenas, so a ordem muda: nao e erro) |
+                #        conteudo_diferente (divergencia real) | sem_publicacao (atraso: nao tinha o resultado)
+                for nome, e in (prov.get("fontes") or {}).items():
+                    if nome == "Caixa (oficial)":
+                        continue
+                    leu = [int(x) for x in e["dezenas"]] if e.get("dezenas") else None
+                    if not leu:
+                        tipo = "sem_publicacao"
+                    elif sorted(leu) != oficial:
+                        tipo = "conteudo_diferente"
+                    elif e.get("ordem") and ordem_of and [int(x) for x in e["ordem"]] != ordem_of:
+                        tipo = "ordem_diferente"
+                    else:
+                        tipo = "igual"
+                    fontes[nome] = {"estado": e.get("estado"), "leu": leu, "ordem_publicada": e.get("ordem"), "tipo": tipo}
+                    if tipo == "conteudo_diferente":
+                        diverg.append({"fonte": nome, "leu": leu})
                 if prov.get("provisorio") and sorted(prov["provisorio"]["dezenas"]) != oficial:
                     diverg.append({"fonte": "resultado não oficial (" + " e ".join(prov["provisorio"]["fontes"]) + ")",
                                    "leu": prov["provisorio"]["dezenas"]})
-                for nome, e in (prov.get("fontes") or {}).items():
-                    if e.get("dezenas") and sorted(int(x) for x in e["dezenas"]) != oficial and nome != "Caixa (oficial)":
-                        diverg.append({"fonte": nome, "leu": e["dezenas"]})
                 rel = {"id": chave, "slug": slug, "nome": cfg["nome"], "concurso": c, "data": r.get("data"),
                        "gerado_em": M.agora(), "versao_app": versao_app, "modelo_sugestao_atual": MODELO_SUGESTAO,
                        "oficial": {"dezenas": oficial, "ordem": r.get("ordem"), "extra": r.get("extra"), "fonte": r.get("fonte"),
                                    "visto_em": r.get("detectado_em")},
                        "validacao": validar(slug, c, r),
-                       "provisorio": prov.get("provisorio"), "fontes": {n: {"estado": e.get("estado"), "leu": e.get("dezenas")}
-                                                                       for n, e in (prov.get("fontes") or {}).items()},
+                       "provisorio": prov.get("provisorio"), "fontes": fontes,
+                       "resumo_fontes": {t: sum(1 for f in fontes.values() if f["tipo"] == t)
+                                         for t in ("igual", "ordem_diferente", "conteudo_diferente", "sem_publicacao")},
                        "divergencias": diverg,
                        "registros": [{k: v for k, v in x.items() if k != "variancia"} for x in regs]}
                 # retroativo = o resultado ja estava no app antes deste modulo existir (relatorio feito depois)
                 rel["retroativo"] = (DADOS.get("instalado_em") or M.agora()) > (r.get("detectado_em") or "").replace("T", " ")[:16]
+                _selar(rel)
                 DADOS["relatorios"][chave] = rel
                 novos.append(chave)
         _salvar()
@@ -201,7 +252,7 @@ def analisar(db):
             series[f"{slug}:{origem}"] = serie
     alfa = 0.05 / max(1, testes)
     for l in linhas:
-        if l["bilhetes"] < 30:
+        if l["concursos"] < MIN_CONCURSOS:
             l["veredito"] = "amostra pequena"
         elif l["p"] < alfa:
             l["veredito"] = "acima do acaso" if l["z"] > 0 else "abaixo do acaso"
@@ -241,9 +292,13 @@ def analisar(db):
         rels = sorted(DADOS["relatorios"].values(), key=lambda x: (x["data"][6:] + x["data"][3:5] + x["data"][:2]) if x.get("data") else "", reverse=True)
         resumo_rel = [{"id": x["id"], "nome": x["nome"], "concurso": x["concurso"], "data": x["data"], "gerado_em": x["gerado_em"],
                        "retroativo": x.get("retroativo"), "divergencias": len(x["divergencias"]),
+                       "resumo_fontes": x.get("resumo_fontes"), "selado_depois": (x.get("selo") or {}).get("selado_depois"),
                        "valido": all(v["ok"] for v in x["validacao"]),
                        "contados": sum(1 for r in x["registros"] if r["antes_do_sorteio"])} for x in rels[:60]]
+        integro, problemas = verificar()
         return {"linhas": linhas, "series": series, "alfa": alfa, "testes": testes, "ultimos": ultimos,
+                "min_concursos": MIN_CONCURSOS, "integridade": {"ok": integro, "problemas": problemas,
+                                                                 "relatorios": len(DADOS["relatorios"])},
                 "relatorios": resumo_rel, "correcoes": DADOS["correcoes"][-30:], "versoes": DADOS["versoes"][-20:],
                 "excluida": "Federal fica fora destas estatísticas: o bilhete não tem dezenas; a conferência dela está na aba Federal."}
 
