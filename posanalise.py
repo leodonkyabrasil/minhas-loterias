@@ -21,12 +21,28 @@ JANELA = 500                      # concursos considerados nas estatisticas
 _lock = threading.RLock()
 
 
+ERRO_CARGA = None                 # se o arquivo existe mas nao pode ser lido: modo somente leitura
+
+
 def _carregar():
-    try:
-        with open(ARQ, encoding="utf-8") as f:
-            d = json.load(f)
-    except Exception:
-        d = {}
+    global ERRO_CARGA
+    d = {}
+    if os.path.exists(ARQ):
+        try:
+            with open(ARQ, encoding="utf-8") as f:
+                d = json.load(f)
+            if not isinstance(d, dict):
+                raise ValueError("conteúdo não é um objeto JSON")
+        except Exception as e:
+            # NAO comeca do zero: guarda uma copia do arquivo como estava e bloqueia gravacoes
+            copia = ARQ.replace(".json", f".ilegivel-{datetime.now():%Y%m%d-%H%M%S}.json")
+            try:
+                with open(ARQ, "rb") as a, open(copia, "wb") as b:
+                    b.write(a.read())
+            except Exception:
+                copia = None
+            ERRO_CARGA = {"erro": str(e)[:200], "copia": copia, "em": M.agora()}
+            d = {}
     d.setdefault("relatorios", {}); d.setdefault("correcoes", []); d.setdefault("versoes", [])
     return d
 
@@ -38,39 +54,63 @@ MIN_CONCURSOS = 30                # veredito so com 30 concursos independentes (
 
 # ------------------------------------------------------------------ selo de integridade (cadeia SHA-256)
 def _hash(rel):
-    corpo = {k: v for k, v in rel.items() if k not in ("hash", "selo")}
+    # v2: protege tudo menos o proprio hash (inclusive data do selo e "selado depois")
+    # v1 (relatorios selados na versao 2026-12-06.6): o campo "selo" ficava fora
+    fora = ("hash",) if (rel.get("selo") or {}).get("v") == 2 else ("hash", "selo")
+    corpo = {k: v for k, v in rel.items() if k not in fora}
     return hashlib.sha256(json.dumps(corpo, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def _selar(rel, depois=False):
     rel["hash_anterior"] = DADOS.get("ultimo_hash") or ""
     rel["sequencia"] = DADOS.get("sequencia", 0) + 1
+    rel["selo"] = {"v": 2, "em": M.agora(), "selado_depois": depois}
     rel["hash"] = _hash(rel)
-    rel["selo"] = {"em": M.agora(), "selado_depois": depois}
     DADOS["ultimo_hash"] = rel["hash"]; DADOS["sequencia"] = rel["sequencia"]
+
+
+def _cadeia():
+    """Relatorios e correcoes formam uma unica cadeia, na ordem em que foram selados."""
+    itens = [r for r in DADOS["relatorios"].values() if r.get("hash")] + [c for c in DADOS["correcoes"] if c.get("hash")]
+    return sorted(itens, key=lambda r: r["sequencia"])
 
 
 def verificar():
     """Recalcula o selo de cada relatorio e confere a cadeia. Devolve (ok, lista de problemas)."""
-    rels = sorted((r for r in DADOS["relatorios"].values() if r.get("hash")), key=lambda r: r["sequencia"])
+    if ERRO_CARGA:
+        return False, [f"o arquivo de relatórios não pôde ser lido ({ERRO_CARGA['erro']}); nada foi gravado por cima. "
+                       f"Cópia guardada em {ERRO_CARGA['copia'] or '(não foi possível copiar)'}"]
+    itens = _cadeia()
     probs, ant = [], ""
-    for r in rels:
+    for i, r in enumerate(itens, start=1):
+        nome = r.get("id") or f"correção de {r.get('relatorio')}"
+        if r["sequencia"] != i:
+            probs.append(f"falta o elo nº {i} da cadeia (registro excluído)"); break
         if _hash(r) != r["hash"]:
-            probs.append(f"{r['id']}: conteúdo alterado depois de gravado")
+            probs.append(f"{nome}: conteúdo alterado depois de gravado")
         if r.get("hash_anterior", "") != ant:
-            probs.append(f"{r['id']}: cadeia quebrada (relatório anterior removido ou alterado)")
+            probs.append(f"{nome}: cadeia quebrada (registro anterior removido ou alterado)")
         ant = r["hash"]
+    # o ultimo elo tem de ser o registrado como ultimo: detecta exclusao do(s) ultimo(s) relatorio(s)
+    if (DADOS.get("sequencia") or 0) != len(itens):
+        probs.append(f"a cadeia deveria ter {DADOS.get('sequencia') or 0} registros e tem {len(itens)} (exclusão no final)")
+    elif (DADOS.get("ultimo_hash") or "") != ant:
+        probs.append("o último registro não corresponde ao último selo gravado")
+    if any(not r.get("hash") for r in DADOS["relatorios"].values()):
+        probs.append("há relatório sem selo")
     return not probs, probs
 
 
 # relatorios da versao anterior, ainda sem selo, sao selados agora (marcados como "selado depois")
-for _r in sorted(DADOS["relatorios"].values(), key=lambda r: r.get("gerado_em") or ""):
-    if not _r.get("hash"):
-        _selar(_r, depois=True)
+if not ERRO_CARGA:
+    for _r in sorted(DADOS["relatorios"].values(), key=lambda r: r.get("gerado_em") or ""):
+        if not _r.get("hash"):
+            _selar(_r, depois=True)
 
 
 def _salvar():
-    os.makedirs(os.path.dirname(ARQ), exist_ok=True)
+    if ERRO_CARGA:
+        return   # somente leitura: nunca grava por cima de um arquivo que nao conseguiu ler
     M.gravar_seguro(ARQ, json.dumps(DADOS, ensure_ascii=False))
 
 
@@ -168,13 +208,24 @@ def registrar(db, versao_app):
                 regs, U, p = registros(L, slug, c, r)
                 existente = DADOS["relatorios"].get(chave)
                 if existente:
-                    if sorted(existente["oficial"]["dezenas"]) != sorted(int(x) for x in r["dezenas"]):
-                        DADOS["correcoes"].append({"relatorio": chave, "em": M.agora(), "antes": existente["oficial"]["dezenas"],
-                                                   "depois": sorted(int(x) for x in r["dezenas"]),
-                                                   "motivo": "resultado oficial diferente do registrado"})
+                    atual = sorted(int(x) for x in r["dezenas"])
+                    ja = [x for x in DADOS["correcoes"] if x["relatorio"] == chave]
+                    vigente = ja[-1]["depois"] if ja else existente["oficial"]["dezenas"]
+                    if atual != sorted(vigente):   # so registra quando muda em relacao a ultima versao conhecida
+                        cor = {"relatorio": chave, "em": M.agora(), "antes": vigente, "depois": atual,
+                               "validacao": validar(slug, c, r), "motivo": "resultado oficial diferente do registrado"}
+                        _selar(cor)
+                        DADOS["correcoes"].append(cor)
                     continue
                 if not regs:
                     continue   # concurso sem bilhete nem sugestao: nada a auditar
+                val = validar(slug, c, r)
+                if not all(v["ok"] for v in val):
+                    # invalido: nao e selado; fica pendente e e reavaliado na proxima atualizacao
+                    DADOS.setdefault("pendentes", {})[chave] = {"em": M.agora(), "falhas": [v for v in val if not v["ok"]],
+                                                                "dezenas": r.get("dezenas"), "data": r.get("data")}
+                    continue
+                (DADOS.get("pendentes") or {}).pop(chave, None)
                 prov = V.historico(slug, c)
                 oficial = sorted(int(x) for x in r["dezenas"])
                 ordem_of = [int(x) for x in r["ordem"]] if r.get("ordem") else None
@@ -203,7 +254,7 @@ def registrar(db, versao_app):
                        "gerado_em": M.agora(), "versao_app": versao_app, "modelo_sugestao_atual": MODELO_SUGESTAO,
                        "oficial": {"dezenas": oficial, "ordem": r.get("ordem"), "extra": r.get("extra"), "fonte": r.get("fonte"),
                                    "visto_em": r.get("detectado_em")},
-                       "validacao": validar(slug, c, r),
+                       "validacao": val,
                        "provisorio": prov.get("provisorio"), "fontes": fontes,
                        "resumo_fontes": {t: sum(1 for f in fontes.values() if f["tipo"] == t)
                                          for t in ("igual", "ordem_diferente", "conteudo_diferente", "sem_publicacao")},
@@ -231,6 +282,8 @@ def analisar(db):
             N = obs = esp = var = 0.0
             serie = []
             for c, r in res:
+                if not all(v["ok"] for v in validar(slug, c, r)):
+                    continue   # resultado que nao passa na validacao nao entra nas estatisticas
                 regs, U, p = registros(L, slug, c, r)
                 regs = [x for x in regs if x["origem"] == origem and x["antes_do_sorteio"]]
                 if not regs:
@@ -298,7 +351,11 @@ def analisar(db):
         integro, problemas = verificar()
         return {"linhas": linhas, "series": series, "alfa": alfa, "testes": testes, "ultimos": ultimos,
                 "min_concursos": MIN_CONCURSOS, "integridade": {"ok": integro, "problemas": problemas,
-                                                                 "relatorios": len(DADOS["relatorios"])},
+                                                                 "relatorios": len(DADOS["relatorios"]),
+                                                                 "registros_na_cadeia": DADOS.get("sequencia") or 0,
+                                                                 "ultimo_hash": DADOS.get("ultimo_hash") or "",
+                                                                 "somente_leitura": bool(ERRO_CARGA)},
+                "pendentes": DADOS.get("pendentes") or {},
                 "relatorios": resumo_rel, "correcoes": DADOS["correcoes"][-30:], "versoes": DADOS["versoes"][-20:],
                 "excluida": "Federal fica fora destas estatísticas: o bilhete não tem dezenas; a conferência dela está na aba Federal."}
 
