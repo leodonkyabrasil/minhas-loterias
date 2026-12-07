@@ -5,7 +5,7 @@
   const p2 = n => String(n).padStart(2, '0');
   const f = (x, d = 2) => typeof x === 'number' ? x.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—';
   const fp = p => p < 0.0001 ? '< 0,0001' : f(p, 4);
-  const NOME_ORIGEM = { meus: 'Meus jogos', app: 'Sugestões do app' };
+  const NOME_ORIGEM = { meus: 'Meus jogos', app: 'Sugestões do app', revisa30: 'Revisa 30 (jogo inteiro)', fixas: 'Revisa 30 (só as fixadas)' };
 
   document.head.insertAdjacentHTML('beforeend', `<style>
   .pa-sec{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:14px}
@@ -64,7 +64,7 @@
         c += `<div class="pa-mut">${u.ordem ? 'Ordem da extração: ' + u.ordem.map(p2).join(' · ') : 'Em ordem crescente (a fonte não informou a ordem da extração).'}${u.fontes ? ' · confirmado por ' + esc(u.fontes.join(' e ')) : ''}</div>`;
         if (u.validacao) { const bad = u.validacao.filter(v => !v.ok); c += `<div class="pa-mut">${bad.length ? '<b style="color:#c4170c">Validação falhou:</b> ' + bad.map(v => esc(v.teste) + (v.detalhe ? ' (' + esc(v.detalhe) + ')' : '')).join(', ') : 'Validação: concurso, data, quantidade, repetições e faixa OK'}</div>`; }
       }
-      c += u.registros.length ? u.registros.map(r => `<div class="pa-reg"><span>${esc(NOME_ORIGEM[r.origem])} · ${esc(r.nome || 'bilhete')}${r.antes_do_sorteio ? '' : ' <small class="pa-mut">(feito depois do sorteio: não conta)</small>'}</span><span><b class="k">${r.acertos}</b> de ${r.K}${r.n !== r.K ? ` <small class="pa-mut">(${r.n} dezenas)</small>` : ''} · esperado ${f(r.esperado)}</span></div>`).join('')
+      c += u.registros.length ? u.registros.map(r => `<div class="pa-reg"><span>${esc(NOME_ORIGEM[r.origem])} · ${esc(r.nome || 'bilhete')}${r.antes_do_sorteio ? '' : ' <small class="pa-mut">(feito depois do sorteio: não conta)</small>'}</span><span>${r.fixas ? `<small class="pa-mut">fixas: ${r.acertos_fixas} de ${r.fixas.length} (esperado ${f(r.esperado_fixas)}) · </small>` : ''}<b class="k">${r.acertos}</b> de ${r.K}${r.n !== r.K ? ` <small class="pa-mut">(${r.n} dezenas)</small>` : ''} · esperado ${f(r.esperado)}</span></div>`).join('')
         : (u.status === 'aguardando resultado' ? '' : '<div class="pa-mut" style="margin-top:6px">Nenhum bilhete nem sugestão neste concurso.</div>');
       return c + '</div>';
     }).join('') + '</div></div>';

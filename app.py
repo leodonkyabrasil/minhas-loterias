@@ -20,9 +20,10 @@ import inteligencia as I  # noqa: E402
 import estrategia as S  # noqa: E402
 import aovivo as V  # noqa: E402
 import posanalise as P  # noqa: E402
+import revisa as R  # noqa: E402
 from urllib.parse import urlparse, parse_qs  # noqa: E402
 
-VERSAO = "2026-12-06.9"   # muda a cada entrega; a tela compara com a dela
+VERSAO = "2026-12-07.1"   # muda a cada entrega; a tela compara com a dela
 PORTA = 8765
 INTERVALO_MIN = 30          # atualizacao normal, enquanto o app estiver aberto
 APOS_SORTEIO_MIN = 10       # primeira busca: 10 min depois do horario do sorteio
@@ -374,6 +375,15 @@ class App(BaseHTTPRequestHandler):
             self.wfile.write(b)
         elif self.path == "/api/estado":
             self._json(estado())
+        elif self.path.startswith("/api/revisa"):
+            slug = parse_qs(urlparse(self.path).query).get("slug", ["megasena"])[0]
+            if slug not in M.JOGOS:
+                return self._json({"erro": "loteria inválida"}, 400)
+            with LOCK:
+                L = M.lot(DB, slug)
+                out = {"slug": slug, "analise": R.analisar(L, M.JOGOS[slug]), "proximo": M.proximo_concurso(L),
+                       "ultimo_extra": next((j.get("extra") for j in reversed(L.get("jogos", [])) if j.get("extra")), None)}
+            self._json(out)
         elif self.path == "/api/posanalise":
             with LOCK:
                 out = P.analisar(DB)
@@ -394,7 +404,7 @@ class App(BaseHTTPRequestHandler):
             with LOCK:
                 out = V.painel(DB)
             self._json(out)
-        elif self.path in ("/intel.js", "/vivo.js", "/federal.js", "/posanalise.js"):
+        elif self.path in ("/intel.js", "/vivo.js", "/federal.js", "/posanalise.js", "/revisa.js"):
             with open(os.path.join(PASTA, self.path.lstrip("/")), "rb") as f:
                 b = f.read()
             self.send_response(200)
@@ -444,6 +454,16 @@ class App(BaseHTTPRequestHandler):
                 threading.Thread(target=atualizar_tudo, daemon=True).start()
                 time.sleep(0.2)
                 return self._json(estado())
+            if rota == "/api/revisa/gerar":
+                slug = d.get("slug")
+                if slug not in M.JOGOS:
+                    return self._json({"erro": "loteria inválida"}, 400)
+                with LOCK:
+                    L = M.lot(DB, slug)
+                    conc = M.proximo_concurso(L)
+                    sg = M.gerar_lot(L, M.JOGOS[slug], conc, seed_extra=f"-revisa-{time.time()}", fixas=d.get("fixas") or [])
+                    pop = S.popularidade(sg["dezenas"], M.JOGOS[slug]) if sg else None
+                return self._json({"sugestao": sg, "popularidade": pop})
             if rota == "/api/aovivo/marcar":
                 V.marcar(d.get("slug"), d.get("concurso"), d.get("bolas"))
                 with LOCK:
@@ -569,6 +589,9 @@ class App(BaseHTTPRequestHandler):
                 if rota == "/api/jogos":
                     j = M.novo_jogo(DB, slug, d.get("dezenas") or [], int(d.get("concurso") or M.proximo_concurso(L)),
                                     d.get("qtd") or 1, d.get("extra"), d.get("nome") or "")
+                    if d.get("modelo") == R.MODELO:   # jogo montado no Revisa 30: medido separado no Pos-sorteio
+                        j["modelo"] = R.MODELO
+                        j["fixas"] = sorted(int(x) for x in (d.get("fixas") or []) if int(x) in j["dezenas"])
                     msg = f"Jogo salvo para o concurso {j['concursos'][0]}" + (f" até {j['concursos'][-1]}" if len(j["concursos"]) > 1 else "")
                 elif rota == "/api/jogos/excluir":
                     antes = len(L["jogos"])

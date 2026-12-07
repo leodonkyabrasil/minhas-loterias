@@ -209,7 +209,13 @@ def registros(L, slug, conc, r):
 
     for j in L.get("jogos", []):
         if conc in j["concursos"]:
-            out.append(item("meus", j["id"], j.get("nome") or "", j["dezenas"], j.get("criado_em")))
+            origem = "revisa30" if j.get("modelo") == "revisa30-v1" else "meus"
+            it = item(origem, j["id"], j.get("nome") or "", j["dezenas"], j.get("criado_em"))
+            if j.get("fixas"):
+                it["fixas"] = j["fixas"]
+                it["acertos_fixas"] = len(set(j["fixas"]) & sorteadas)       # quantas das fixadas sairam
+                it["esperado_fixas"] = round(len(j["fixas"]) * p, 4)
+            out.append(it)
     # sugestao do app: a versao vigente no horario do sorteio (a ultima criada antes dele)
     sg = [s for s in L.get("sugestoes", []) if s.get("concurso") == conc and s.get("dezenas")]
     antes = [s for s in sg if t0 and _dt(s.get("criado_em")) and _dt(s["criado_em"]) < t0]
@@ -337,14 +343,19 @@ def analisar(db):
         if not L:
             continue
         res = M.ordenados(L)[-JANELA:]
-        for origem in ("meus", "app"):
+        for origem in ("meus", "app", "revisa30", "fixas"):
             N = obs = esp = var = 0.0
             serie = []
             for c, r in res:
                 if not all(v["ok"] for v in validar(slug, c, r)):
                     continue   # resultado que nao passa na validacao nao entra nas estatisticas
                 regs, U, p = registros(L, slug, c, r)
-                regs = [x for x in regs if x["origem"] == origem and x["antes_do_sorteio"]]
+                if origem == "fixas":   # so as dezenas fixadas no Revisa 30, como se fossem um bilhete
+                    regs = [{**x, "dezenas": x["fixas"], "acertos": x["acertos_fixas"], "esperado": x["esperado_fixas"],
+                             "variancia": len(x["fixas"]) * p * (1 - p) * (U - len(x["fixas"])) / (U - 1)}
+                            for x in regs if x.get("fixas") and x["antes_do_sorteio"]]
+                else:
+                    regs = [x for x in regs if x["origem"] == origem and x["antes_do_sorteio"]]
                 if not regs:
                     continue
                 v = sum(x["variancia"] for x in regs)

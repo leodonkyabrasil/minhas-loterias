@@ -436,7 +436,7 @@ def assinatura_res(res):
     return hashlib.sha1(json.dumps([[c, r["dezenas"]] for c, r in res], separators=(",", ":")).encode()).hexdigest()[:16]
 
 
-def gerar_lot(L, cfg, conc, seed_extra="", intel=None):
+def gerar_lot(L, cfg, conc, seed_extra="", intel=None, fixas=None):
     """Sugestao sempre equilibrada. A Inteligencia Estatistica e so informada: um desvio historico,
     mesmo confirmado, descreve o passado e nao vira recomendacao de aposta."""
     res = ordenados(L)[-JANELA:]
@@ -457,10 +457,11 @@ def gerar_lot(L, cfg, conc, seed_extra="", intel=None):
     quentes = set(sorted(range(cfg["lo"], cfg["hi"] + 1), key=lambda x: (-cnt[x - lo], x))[:max(1, U // 5)])
     q_e = A * len(quentes) / U
     rng = random.Random(f"{cfg['nome']}-{conc}-{len(draws)}{seed_extra}")
-    pool = list(range(cfg["lo"], cfg["hi"] + 1))
+    fixas = sorted(set(int(x) for x in (fixas or []) if cfg["lo"] <= int(x) <= cfg["hi"]))[:A - 1]
+    pool = [x for x in range(cfg["lo"], cfg["hi"] + 1) if x not in fixas]
     melhor, melhor_s = None, 1e18
     for _ in range(30000):
-        c = sorted(rng.sample(pool, A))
+        c = sorted(fixas + rng.sample(pool, A - len(fixas)))   # as fixadas ficam; o motor escolhe o resto
         s = ((sum(c) - soma_e) / soma_sd) ** 2
         s += ((sum(x % 2 for x in c) - imp_e) / imp_sd) ** 2
         s += ((len(ultimo.intersection(c)) - rep_e) / rep_sd) ** 2
@@ -495,7 +496,7 @@ def gerar_lot(L, cfg, conc, seed_extra="", intel=None):
         base_intel = None
     return {"concurso": conc, "dezenas": melhor, "extra": extra, "criado_em": agora(),
             "base_n": len(draws), "base_ate": res[-1][0], "nota": round(melhor_s, 2), "origem": "gerado",
-            "modelo": "equilibrada-v1",
+            "modelo": "revisa30-v1" if fixas else "equilibrada-v1", "fixas": fixas,
             "inteligencia": base_intel}
 
 

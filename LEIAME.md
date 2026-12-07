@@ -13,6 +13,17 @@ Enquanto o app estiver aberto, ele busca os resultados na Caixa sozinho: assim q
 
 As loterias com cadastro e análise são Mega-Sena, Lotofácil, Quina, Timemania, Dia de Sorte e Lotomania. A agenda mostra as 11 modalidades: essas seis, mais Dupla Sena, Super Sete, +Milionária, Federal e Loteca.
 
+## Revisa 30
+
+A aba **Revisa 30** mostra o que aconteceu nos últimos 30 concursos de cada loteria, sempre ao lado do que o puro acaso daria:
+- **Padrões:** baixas/altas, números de calendário (até 31), pares, soma, sequências (ex.: 14-15), repetidas do concurso anterior e frequência das dezenas. Cada um com observado × esperado e veredito ("dentro do acaso" ou "incomum", este só com p abaixo do limite corrigido por Bonferroni).
+- **De um concurso para o outro:** mais e menos sorteadas, as que mais repetiram de um concurso para o seguinte e o último resultado.
+- **Montar jogo:** você fixa as dezenas que quiser (tocando ou com os atalhos) e o motor completa o resto do jogo, equilibrado. O jogo cadastrado fica marcado como "Revisa 30".
+
+Cada sorteio é independente: o que saiu nos últimos 30 não muda a chance do próximo. Num teste com sorteios de puro acaso, as "mais sorteadas" saíram 7 vezes em 30 concursos contra 3 esperadas, sem nenhum padrão real. Por isso o **Pós-sorteio** mede os jogos do Revisa 30 em duas linhas próprias: o jogo inteiro e só as dezenas fixadas. Com o tempo, os resultados mostram se esse método acerta mais que o acaso.
+
+Números até 31 não saem mais que o acaso, mas são muito mais jogados (datas): fugir deles não aumenta a chance de acertar; diminui a chance de dividir o prêmio.
+
 ## Pós-sorteio
 
 A aba **Pós-sorteio** audita os resultados e compara os seus acertos com o puro acaso. Ela não gera nem altera jogos ou sugestões.
@@ -88,7 +99,7 @@ Todas as fórmulas também aparecem no app, em "Metodologia e fórmulas", no fim
 1. Instale o **Python 3.8 ou mais novo**: https://www.python.org/downloads/
    No Windows, marque **"Add Python to PATH"** na primeira tela da instalação.
 2. Descompacte o `loterias.zip` numa pasta fixa, por exemplo `Documentos\loterias`.
-   Os arquivos precisam ficar juntos: `iniciar.bat`, `app.py`, `loterias.py`, `ui.html`, `intel.js`, `vivo.js`, `federal.js`, `posanalise.js`, `aovivo.py`, `posanalise.py`, `estatistica.py`, `inteligencia.py`, `estrategia.py` e este manual.
+   Os arquivos precisam ficar juntos: `iniciar.bat`, `app.py`, `loterias.py`, `ui.html`, `intel.js`, `vivo.js`, `federal.js`, `posanalise.js`, `revisa.js`, `aovivo.py`, `posanalise.py`, `revisa.py`, `estatistica.py`, `inteligencia.py`, `estrategia.py` e este manual.
 
 Não precisa instalar mais nada.
 
